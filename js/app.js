@@ -23,16 +23,41 @@ function toggleTheme() {
   applyTheme();
   render();
 }
-function getActiveDate() { return document.getElementById('activeDate').value || getTodayISO(); }
-function showToast(msg) { const t = document.getElementById('toast'); t.textContent = msg; t.classList.remove('opacity-0'); clearTimeout(window._t); window._t = setTimeout(() => t.classList.add('opacity-0'), 2600); }
-function destroyCharts() { Object.values(charts).forEach(c => { try { c.destroy(); } catch (e) {} }); charts = {}; }
-function renderTabs() { document.getElementById('navTabs').innerHTML = TABS.map(t => `<button onclick="switchTab('${t.id}')" class="px-3.5 py-1.5 rounded-lg text-sm font-medium whitespace-nowrap ${currentTab === t.id ? 'tab-active' : 'tab-inactive'}">${t.label}</button>`).join(''); }
-function switchTab(id) { currentTab = id; renderTabs(); render(); }
-function setAdvisorMode(m) { advisorMode = m; render(); }
+function getActiveDate() {
+  const el = document.getElementById('activeDate');
+  return (el && el.value) || getTodayISO();
+}
+function showToast(msg) {
+  const t = document.getElementById('toast');
+  if (!t) return;
+  t.textContent = msg;
+  t.classList.remove('opacity-0');
+  clearTimeout(window._t);
+  window._t = setTimeout(() => t.classList.add('opacity-0'), 2600);
+}
+function destroyCharts() {
+  Object.values(charts).forEach(c => { try { c.destroy(); } catch (e) {} });
+  charts = {};
+}
+function renderTabs() {
+  const nav = document.getElementById('navTabs');
+  if (!nav) return;
+  nav.innerHTML = TABS.map(t => `<button type="button" onclick="switchTab('${t.id}')" class="px-3.5 py-1.5 rounded-lg text-sm font-medium whitespace-nowrap ${currentTab === t.id ? 'tab-active' : 'tab-inactive'}">${t.label}</button>`).join('');
+}
+function switchTab(id) {
+  currentTab = id;
+  renderTabs();
+  render();
+}
+function setAdvisorMode(m) {
+  advisorMode = m;
+  render();
+}
 
 function render() {
   destroyCharts();
   const data = loadData(), goals = loadGoals(), iso = getActiveDate(), day = ensureDay(data, iso), app = document.getElementById('app');
+  if (!app) return;
   if (currentTab === 'overview') renderOverview(app, data, goals, day, iso);
   else if (currentTab === 'calendar') renderCalendar(app, data);
   else if (currentTab === 'vitals') renderVitals(app, data, day, iso);
@@ -40,12 +65,15 @@ function render() {
   else if (currentTab === 'sick') renderSick(app, data, day, iso);
   else if (currentTab === 'weekly') renderWeekly(app, data);
   else if (currentTab === 'monthly') renderMonthly(app, data);
-  else if (currentTab === 'sync') renderSync(app, data, goals);
   else if (currentTab === 'goals') renderGoals(app, data, goals, day, iso);
+  else if (currentTab === 'sync') renderSync(app, data, goals);
 }
 
-document.getElementById('activeDate').value = getTodayISO();
-document.getElementById('activeDate').addEventListener('change', render);
+const dateInput = document.getElementById('activeDate');
+if (dateInput) {
+  dateInput.value = getTodayISO();
+  dateInput.addEventListener('change', render);
+}
 applyTheme();
 renderTabs();
 render();
