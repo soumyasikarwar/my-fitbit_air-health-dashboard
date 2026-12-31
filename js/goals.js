@@ -2,13 +2,13 @@ function renderGoals(app, data, goals, day, iso) {
   const notes = loadGoalsNotes();
   const savedPlan = loadSavedPlan();
 
-  const planHtml = savedPlan && savedPlan.items && savedPlan.items.length
+  const planHtml = savedPlan && Array.isArray(savedPlan.items) && savedPlan.items.length
     ? `
       <div class="space-y-3">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div>
             <p class="text-xs uppercase tracking-wide text-teal-700 dark:text-teal-400 font-semibold">Generated Plan</p>
-            <p class="text-xs text-slate-500 dark:text-slate-400">Updated ${savedPlan.updatedAt} • Focus: ${savedPlan.focusSummary}</p>
+            <p class="text-xs text-slate-500 dark:text-slate-400">Updated ${escapeHtml(savedPlan.updatedAt)} • Focus: ${escapeHtml(savedPlan.focusSummary)}</p>
           </div>
           <button type="button" onclick="clearGeneratedPlan()" class="text-xs px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800">
             Clear Plan
@@ -19,15 +19,15 @@ function renderGoals(app, data, goals, day, iso) {
             <label class="flex items-start gap-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 cursor-pointer">
               <input type="checkbox" ${item.done ? 'checked' : ''} onchange="togglePlanItem(${idx})" class="mt-1 w-4 h-4 accent-teal-700" />
               <div class="text-sm">
-                <span class="font-semibold text-teal-800 dark:text-teal-300">[${item.horizon}]</span>
-                <span class="${item.done ? 'line-through text-slate-400' : ''}">${item.text}</span>
+                <span class="font-semibold text-teal-800 dark:text-teal-300">[${escapeHtml(item.horizon)}]</span>
+                <span class="${item.done ? 'line-through text-slate-400' : ''}">${escapeHtml(item.text)}</span>
               </div>
             </label>
           `).join('')}
         </div>
       </div>
     `
-    : `<p class="text-sm text-slate-500 dark:text-slate-400">Write your goals on the left and click <strong>Create Plan From My Goals</strong>. It will turn your notes—plus ${iso}'s readiness/vitals—into concrete steps.</p>`;
+    : `<p class="text-sm text-slate-500 dark:text-slate-400">Write your goals on the left and click <strong>Create Plan From My Goals</strong>. It will turn your notes—plus ${escapeHtml(iso)}'s readiness/vitals—into concrete steps.</p>`;
 
   app.innerHTML = `
     <div class="grid lg:grid-cols-2 gap-6">
@@ -68,7 +68,8 @@ function escapeHtml(str) {
   return String(str || '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
 }
 
 function saveGoalsTextarea() {
@@ -98,7 +99,7 @@ function generatePlanFromGoals() {
 
   if (day.sick) {
     items.push({ horizon: 'Today', text: 'Recovery first: swap intense workouts for rest, fluids, and logged meds.', done: false });
-  } else if (day.skinTemp >= 0.5) {
+  } else if (Number(day.skinTemp) >= 0.5) {
     items.push({ horizon: 'Today', text: `Skin temp is +${day.skinTemp}°C — keep intensity moderate and check energy before lifting.`, done: false });
   }
 
@@ -108,13 +109,14 @@ function generatePlanFromGoals() {
   });
 
   if (lower.includes('sleep') || lower.includes('rest')) {
-    items.push({ horizon: 'Nightly', text: `Protect a ${goals.sleepHours}h sleep window with a 30-minute wind-down before bed.`, done: false });
+    items.push({ horizon: 'Nightly', text: `Protect a ${goals.sleepHours || 7.5}h sleep window with a 30-minute wind-down before bed.`, done: false });
   }
   if (lower.includes('step') || lower.includes('walk') || lower.includes('workout')) {
-    items.push({ horizon: 'Daily', text: `Anchor movement with a short walk after meals toward ${goals.steps.toLocaleString()} steps.`, done: false });
+    const targetSteps = Number(goals.steps) || 8000;
+    items.push({ horizon: 'Daily', text: `Anchor movement with a short walk after meals toward ${targetSteps.toLocaleString()} steps.`, done: false });
   }
   if (lower.includes('water') || lower.includes('hydrat')) {
-    items.push({ horizon: 'Daily', text: `Track ${goals.waterGlasses} glasses of water in Quick Check-In.`, done: false });
+    items.push({ horizon: 'Daily', text: `Track ${goals.waterGlasses || 8} glasses of water in Quick Check-In.`, done: false });
   }
 
   if (!items.length) {
@@ -139,7 +141,7 @@ function generatePlanFromGoals() {
 
 function togglePlanItem(idx) {
   const plan = loadSavedPlan();
-  if (!plan || !plan.items || !plan.items[idx]) return;
+  if (!plan || !Array.isArray(plan.items) || !plan.items[idx]) return;
   plan.items[idx].done = !plan.items[idx].done;
   saveGeneratedPlan(plan);
   render();
