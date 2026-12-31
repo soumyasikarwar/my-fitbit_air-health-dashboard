@@ -5,6 +5,7 @@ const TABS = [
   { id: 'activity', label: 'Activity & Food' },
   { id: 'sick', label: 'Sick Days & Meds' },
   { id: 'weekly', label: 'Weekly Summary' },
+  { id: 'monthly', label: 'Monthly Summary' },
   { id: 'sync', label: 'Goals & CSV Sync' }
 ];
 let currentTab = 'overview', advisorMode = 'morning', calMonthOffset = 0, charts = {};
@@ -37,6 +38,7 @@ function render() {
   else if (currentTab === 'activity') renderActivity(app, data, goals, day, iso);
   else if (currentTab === 'sick') renderSick(app, data, day, iso);
   else if (currentTab === 'weekly') renderWeekly(app, data);
+  else if (currentTab === 'monthly') renderMonthly(app, data);
   else if (currentTab === 'sync') renderSync(app, data, goals);
 }
 
