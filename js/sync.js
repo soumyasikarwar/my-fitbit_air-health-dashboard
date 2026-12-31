@@ -9,7 +9,7 @@ function renderSync(app, days) {
           Import CSV <input id="csvInput" type="file" accept=".csv,text/csv" class="hidden" />
         </label>
       </div>
-      <p class="text-xs text-slate-500">Headers: <code>date,steps,sleepHours,restingBpm,hrv,spo2,skinTemp,stress,calories,sick</code></p>
+      <p class="text-xs text-slate-500">Supports WellSpace CSV (<code>date,steps,sleepHours,restingBpm,hrv,spo2,skinTemp,stress,calories,sick</code>) or Google Fit Takeout <code>Daily activity metrics.csv</code>.</p>
     </section>`;
 
   document.getElementById('tplBtn').onclick = () => {
@@ -34,10 +34,16 @@ function renderSync(app, days) {
     if (!file) return;
     const lines = (await file.text()).split(/\r?\n/).filter(Boolean);
     const headers = lines[0].split(',').map(h => h.trim());
+    const colMap = {
+      Date: 'date',
+      'Step count': 'steps',
+      'Calories (kcal)': 'calories'
+    };
+    const normHeaders = headers.map(h => colMap[h] || h);
     let count = 0;
     for (let i = 1; i < lines.length; i++) {
       const cols = lines[i].split(',').map(c => c.trim());
-      const row = Object.fromEntries(headers.map((h, idx) => [h, cols[idx]]));
+      const row = Object.fromEntries(normHeaders.map((h, idx) => [h, cols[idx]]));
       if (!/^\d{4}-\d{2}-\d{2}$/.test(row.date || '')) continue;
       const rec = ensureDay(days, row.date);
       ['steps', 'sleepHours', 'restingBpm', 'hrv', 'spo2', 'skinTemp', 'stress', 'calories'].forEach(k => {
