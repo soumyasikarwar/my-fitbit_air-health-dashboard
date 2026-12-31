@@ -1,3 +1,40 @@
+function renderFitnessAgeCard(days) {
+  const profile = loadProfile();
+  const res = computeFitnessAge(days, profile.age);
+  const deltaBadge = res
+    ? `<span class="text-xs font-semibold px-2.5 py-1 rounded-full ${res.delta <= 0 ? 'bg-teal-100 text-teal-800 dark:bg-teal-900/50 dark:text-teal-200' : 'bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-200'}">${res.delta > 0 ? '+' : ''}${res.delta} yrs vs chronological</span>`
+    : '';
+
+  const factorsHtml = res
+    ? `<div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 mt-4">${res.factors.map(f => `
+        <div class="rounded-xl border dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-3">
+          <div class="flex items-center justify-between text-xs text-slate-500">
+            <span>${esc(f.label)}</span>
+            <span class="font-semibold ${f.impact <= 0 ? 'text-teal-700 dark:text-teal-300' : 'text-amber-600 dark:text-amber-300'}">${f.impact > 0 ? '+' : ''}${f.impact}y</span>
+          </div>
+          <div class="text-base font-bold mt-1">${esc(f.avg)}</div>
+          <p class="text-xs text-slate-500 mt-1">${esc(f.tip)}</p>
+        </div>`).join('')}</div>`
+    : `<p class="text-sm text-slate-500 mt-3">Log or import at least one non-sick day with steps, sleep, resting BPM, or HRV to estimate your Fitness Age.</p>`;
+
+  return `
+    <section class="mt-6 bg-white dark:bg-slate-900 border dark:border-slate-800 rounded-2xl p-5">
+      <div class="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h2 class="font-bold text-base">Estimated Fitness Age</h2>
+          <p class="text-xs text-slate-500">WHOOP/Garmin-style rolling estimate across up to 30 non-sick days${res ? ` (${res.sampleDays}d window)` : ''}</p>
+        </div>
+        <form id="ageForm" class="flex items-center gap-2 text-sm">
+          <label for="chronoAge" class="text-xs text-slate-500">Your Age</label>
+          <input id="chronoAge" name="age" type="number" min="13" max="110" value="${esc(profile.age)}" class="w-20 border rounded-lg px-2.5 py-1 bg-transparent dark:border-slate-700" />
+          <button class="border dark:border-slate-700 text-xs font-medium px-3 py-1.5 rounded-lg">Update</button>
+        </form>
+      </div>
+      ${res ? `<div class="mt-4 flex flex-wrap items-baseline gap-3"><span class="text-3xl font-extrabold text-teal-700 dark:text-teal-400">${res.fitnessAge} yrs</span>${deltaBadge}</div>` : ''}
+      ${factorsHtml}
+    </section>`;
+}
+
 function renderToday(app, days, day, iso) {
   app.innerHTML = `
     <div class="grid md:grid-cols-2 gap-6">
@@ -19,7 +56,18 @@ function renderToday(app, days, day, iso) {
         <h2 class="font-bold text-base mb-3">Recent Steps</h2>
         <canvas id="stepsChart" height="200"></canvas>
       </div>
-    </div>`;
+    </div>
+    ${renderFitnessAgeCard(days)}`;
+
+  document.getElementById('ageForm').onsubmit = (e) => {
+    e.preventDefault();
+    const age = +new FormData(e.target).get('age');
+    if (age >= 13 && age <= 110) {
+      saveProfile({ ...loadProfile(), age });
+      toast('Age updated');
+      render();
+    }
+  };
 
   document.getElementById('dayForm').onsubmit = (e) => {
     e.preventDefault();

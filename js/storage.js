@@ -2,6 +2,7 @@ const STORAGE_KEY = 'wellspace_v2_data';
 const GOALS_TEXT_KEY = 'wellspace_v2_goals_text';
 const GOALS_PLAN_KEY = 'wellspace_v2_goals_plan';
 const THEME_KEY = 'wellspace_v2_theme';
+const PROFILE_KEY = 'wellspace_v2_profile';
 
 const todayISO = () => new Date().toISOString().slice(0, 10);
 
@@ -24,6 +25,14 @@ function loadDays() {
 
 function saveDays(d) {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(d));
+}
+
+function loadProfile() {
+  try { return { age: 30, ...JSON.parse(localStorage.getItem(PROFILE_KEY) || '{}') }; } catch { return { age: 30 }; }
+}
+
+function saveProfile(p) {
+  localStorage.setItem(PROFILE_KEY, JSON.stringify(p));
 }
 
 function ensureDay(days, iso) {
