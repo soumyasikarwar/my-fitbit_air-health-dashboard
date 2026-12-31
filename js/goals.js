@@ -96,20 +96,17 @@ function generatePlanFromGoals() {
   const lower = rawText.toLowerCase();
   const items = [];
 
-  // 1. Context-aware guardrails from today's record
   if (day.sick) {
     items.push({ horizon: 'Today', text: 'Recovery first: swap intense workouts for rest, fluids, and logged meds.', done: false });
   } else if (day.skinTemp >= 0.5) {
     items.push({ horizon: 'Today', text: `Skin temp is +${day.skinTemp}°C — keep intensity moderate and check energy before lifting.`, done: false });
   }
 
-  // 2. Turn each written goal line into a concrete plan step
   lines.slice(0, 6).forEach((line, i) => {
     const horizon = i === 0 ? 'Today' : i < 3 ? 'This Week' : 'Ongoing';
     items.push({ horizon, text: line, done: false });
   });
 
-  // 3. Smart nudges if mentioned in text
   if (lower.includes('sleep') || lower.includes('rest')) {
     items.push({ horizon: 'Nightly', text: `Protect a ${goals.sleepHours}h sleep window with a 30-minute wind-down before bed.`, done: false });
   }
