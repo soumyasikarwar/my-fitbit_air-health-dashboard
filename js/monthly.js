@@ -1,6 +1,6 @@
 function renderMonthly(app, data) {
   const buckets = {};
-  Object.values(data).forEach(rec => {
+  Object.values(data || {}).forEach(rec => {
     if (!rec || !rec.date) return;
     const monthKey = rec.date.slice(0, 7); // YYYY-MM
     (buckets[monthKey] = buckets[monthKey] || []).push(rec);
@@ -13,8 +13,8 @@ function renderMonthly(app, data) {
       const vals = arr.map(fn).filter(v => typeof v === 'number' && !Number.isNaN(v) && v > 0);
       return vals.length ? (vals.reduce((a, b) => a + b, 0) / vals.length).toFixed(1) : '--';
     };
-    const totalSteps = arr.reduce((a, b) => a + (b.steps || 0), 0);
-    const totalWorkout = arr.reduce((a, b) => a + (b.workoutMins || 0), 0);
+    const totalSteps = arr.reduce((a, b) => a + (Number(b.steps) || 0), 0);
+    const totalWorkout = arr.reduce((a, b) => a + (Number(b.workoutMins) || 0), 0);
     const sickCount = arr.filter(x => x.sick).length;
 
     return `
@@ -22,9 +22,9 @@ function renderMonthly(app, data) {
         <td class="py-2.5 px-3 font-semibold">${ym}</td>
         <td class="py-2.5 px-3">${arr.length} days</td>
         <td class="py-2.5 px-3">${totalSteps.toLocaleString()}</td>
-        <td class="py-2.5 px-3">${avg(x => x.sleepHours)}h</td>
-        <td class="py-2.5 px-3">${avg(x => x.restingBpm)} bpm</td>
-        <td class="py-2.5 px-3">${avg(x => x.spo2)}%</td>
+        <td class="py-2.5 px-3">${avg(x => Number(x.sleepHours))}h</td>
+        <td class="py-2.5 px-3">${avg(x => Number(x.restingBpm))} bpm</td>
+        <td class="py-2.5 px-3">${avg(x => Number(x.spo2))}%</td>
         <td class="py-2.5 px-3">${totalWorkout}m</td>
         <td class="py-2.5 px-3">${sickCount ? `<span class="text-rose-500 font-semibold">${sickCount}</span>` : '0'}</td>
       </tr>
