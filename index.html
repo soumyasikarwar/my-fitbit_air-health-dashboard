@@ -3,60 +3,259 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>WellSpace — Personal Health Dashboard</title>
+  <title>WellSpace Health Hub</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script>tailwind.config = { darkMode: 'class' };</script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-  <link rel="stylesheet" href="styles.css" />
 </head>
-<body class="bg-slate-50 text-slate-800 dark:bg-slate-950 dark:text-slate-100 min-h-screen transition-colors">
-  <header class="bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 sticky top-0 z-30">
-    <div class="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
-      <div class="flex items-center gap-3">
-        <div class="w-10 h-10 rounded-xl bg-teal-700 text-white flex items-center justify-center text-xl font-bold">W</div>
-        <div>
-          <h1 class="text-lg font-bold tracking-tight">WellSpace Health Hub</h1>
-          <p class="text-xs text-slate-500 dark:text-slate-400">Fitbit Air &amp; Personal Well-Being Tracker</p>
-        </div>
+<body class="bg-slate-50 text-slate-800 dark:bg-slate-950 dark:text-slate-100 min-h-screen">
+  <header class="bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 sticky top-0 z-20">
+    <div class="max-w-6xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h1 class="text-lg font-bold">WellSpace Health Hub</h1>
+        <p class="text-xs text-slate-500">Fitbit Air &amp; Personal Well-Being Tracker</p>
       </div>
-      <div class="flex flex-wrap items-center gap-2">
-        <label class="text-xs font-medium text-slate-500 dark:text-slate-400" for="activeDate">Active Date:</label>
-        <input id="activeDate" type="date" class="text-sm border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-1.5 bg-slate-50 dark:bg-slate-800" />
-        <button id="themeToggle" type="button" onclick="toggleTheme()" class="text-xs font-semibold px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800">
-          🌙 Dark
-        </button>
+      <div class="flex items-center gap-2">
+        <label for="activeDate" class="text-xs text-slate-500">Date</label>
+        <input id="activeDate" type="date" class="text-sm border rounded-lg px-2 py-1 bg-transparent dark:border-slate-700" />
+        <button id="themeBtn" type="button" class="text-xs px-3 py-1.5 rounded-lg border dark:border-slate-700">Theme</button>
       </div>
     </div>
-    <nav id="navTabs" class="max-w-7xl mx-auto px-4 sm:px-6 pb-2.5 flex gap-1.5 overflow-x-auto"></nav>
+    <nav id="tabs" class="max-w-6xl mx-auto px-4 pb-2 flex gap-1.5 overflow-x-auto"></nav>
   </header>
 
-  <main id="app" class="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6"></main>
-  <div id="toast" class="fixed bottom-5 right-5 bg-slate-900 text-white text-sm px-4 py-2.5 rounded-xl shadow-lg opacity-0 pointer-events-none transition-opacity duration-300 z-50"></div>
+  <main id="app" class="max-w-6xl mx-auto px-4 py-6"></main>
+  <div id="toast" class="fixed bottom-4 right-4 bg-slate-900 text-white text-xs px-4 py-2.5 rounded-xl opacity-0 pointer-events-none transition-opacity"></div>
 
-  <div id="dayModal" class="fixed inset-0 bg-slate-900/50 hidden items-center justify-center z-50 p-4">
-    <div class="bg-white dark:bg-slate-900 rounded-2xl max-w-lg w-full p-6 shadow-xl max-h-[90vh] overflow-y-auto border border-slate-200 dark:border-slate-800">
-      <div class="flex items-center justify-between mb-4">
-        <h3 id="modalTitle" class="text-lg font-bold">Day Summary</h3>
-        <button onclick="closeDayModal()" class="text-slate-400 hover:text-slate-700 text-2xl leading-none">&times;</button>
-      </div>
-      <div id="modalBody" class="space-y-3 text-sm"></div>
-      <div class="mt-5 flex justify-end gap-2">
-        <button onclick="closeDayModal()" class="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-sm font-medium">Close</button>
-        <button id="modalJumpBtn" class="px-4 py-2 rounded-lg bg-teal-700 text-white text-sm font-medium hover:bg-teal-800">Open in Today's Health</button>
-      </div>
-    </div>
-  </div>
+  <script>
+    const STORAGE_KEY = 'wellspace_v2_data';
+    const GOALS_TEXT_KEY = 'wellspace_v2_goals_text';
+    const GOALS_PLAN_KEY = 'wellspace_v2_goals_plan';
+    const THEME_KEY = 'wellspace_v2_theme';
 
-  <script src="js/storage.js"></script>
-  <script src="js/today.js"></script>
-  <script src="js/calendar.js"></script>
-  <script src="js/vitals.js"></script>
-  <script src="js/activity.js"></script>
-  <script src="js/sick.js"></script>
-  <script src="js/weekly.js"></script>
-  <script src="js/monthly.js"></script>
-  <script src="js/goals.js"></script>
-  <script src="js/sync.js"></script>
-  <script src="js/app.js"></script>
+    const TABS = [
+      ['today', 'Today'],
+      ['monthly', 'Monthly'],
+      ['goals', 'Goals'],
+      ['sync', 'CSV Sync']
+    ];
+    let activeTab = 'today';
+    let chart = null;
+
+    const todayISO = () => new Date().toISOString().slice(0, 10);
+    const toast = (msg) => {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.remove('opacity-0');
+      clearTimeout(window._tt);
+      window._tt = setTimeout(() => el.classList.add('opacity-0'), 2400);
+    };
+    const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+
+    function loadDays() {
+      try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}'); } catch { return {}; }
+    }
+    function saveDays(d) { localStorage.setItem(STORAGE_KEY, JSON.stringify(d)); }
+    function ensureDay(days, iso) {
+      if (!days[iso]) days[iso] = { date: iso, steps: 0, sleepHours: 0, restingBpm: 0, hrv: 0, spo2: 0, skinTemp: 0, stress: 0, calories: 0, sick: false, notes: '' };
+      return days[iso];
+    }
+
+    function applyTheme() {
+      const isDark = localStorage.getItem(THEME_KEY) === 'dark';
+      document.documentElement.classList.toggle('dark', isDark);
+      document.getElementById('themeBtn').textContent = isDark ? 'Light' : 'Dark';
+    }
+
+    function renderTabs() {
+      document.getElementById('tabs').innerHTML = TABS.map(([id, label]) =>
+        `<button type="button" data-tab="${id}" class="px-3.5 py-1.5 rounded-lg text-sm font-medium ${activeTab === id ? 'bg-teal-700 text-white' : 'hover:bg-slate-200/70 dark:hover:bg-slate-800'}">${label}</button>`
+      ).join('');
+      document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => { activeTab = b.dataset.tab; render(); });
+    }
+
+    function render() {
+      renderTabs();
+      if (chart) { chart.destroy(); chart = null; }
+      const iso = document.getElementById('activeDate').value || todayISO();
+      const days = loadDays();
+      const day = ensureDay(days, iso);
+      const app = document.getElementById('app');
+
+      if (activeTab === 'today') renderToday(app, days, day, iso);
+      else if (activeTab === 'monthly') renderMonthly(app, days);
+      else if (activeTab === 'goals') renderGoals(app, day, iso);
+      else renderSync(app, days);
+    }
+
+    function renderToday(app, days, day, iso) {
+      app.innerHTML = `
+        <div class="grid md:grid-cols-2 gap-6">
+          <form id="dayForm" class="bg-white dark:bg-slate-900 border dark:border-slate-800 rounded-2xl p-5 space-y-3">
+            <h2 class="font-bold text-base">Check-In (${esc(iso)})</h2>
+            <div class="grid grid-cols-2 gap-3 text-sm">
+              <label>Steps <input name="steps" type="number" value="${day.steps}" class="mt-1 w-full border rounded-lg px-2.5 py-1.5 bg-transparent dark:border-slate-700" /></label>
+              <label>Sleep (h) <input name="sleepHours" type="number" step="0.1" value="${day.sleepHours}" class="mt-1 w-full border rounded-lg px-2.5 py-1.5 bg-transparent dark:border-slate-700" /></label>
+              <label>Resting BPM <input name="restingBpm" type="number" value="${day.restingBpm}" class="mt-1 w-full border rounded-lg px-2.5 py-1.5 bg-transparent dark:border-slate-700" /></label>
+              <label>HRV <input name="hrv" type="number" value="${day.hrv}" class="mt-1 w-full border rounded-lg px-2.5 py-1.5 bg-transparent dark:border-slate-700" /></label>
+              <label>SpO2 % <input name="spo2" type="number" step="0.1" value="${day.spo2}" class="mt-1 w-full border rounded-lg px-2.5 py-1.5 bg-transparent dark:border-slate-700" /></label>
+              <label>Skin Temp Δ <input name="skinTemp" type="number" step="0.1" value="${day.skinTemp}" class="mt-1 w-full border rounded-lg px-2.5 py-1.5 bg-transparent dark:border-slate-700" /></label>
+            </div>
+            <label class="flex items-center gap-2 text-sm"><input name="sick" type="checkbox" ${day.sick ? 'checked' : ''} /> Sick / recovery day</label>
+            <label class="block text-sm">Notes <textarea name="notes" rows="2" class="mt-1 w-full border rounded-lg p-2 bg-transparent dark:border-slate-700">${esc(day.notes)}</textarea></label>
+            <button class="bg-teal-700 text-white text-sm font-semibold px-4 py-2 rounded-xl">Save Day</button>
+          </form>
+          <div class="bg-white dark:bg-slate-900 border dark:border-slate-800 rounded-2xl p-5">
+            <h2 class="font-bold text-base mb-3">Recent Steps</h2>
+            <canvas id="stepsChart" height="200"></canvas>
+          </div>
+        </div>`;
+
+      document.getElementById('dayForm').onsubmit = (e) => {
+        e.preventDefault();
+        const fd = new FormData(e.target);
+        Object.assign(day, {
+          steps: +fd.get('steps') || 0,
+          sleepHours: +fd.get('sleepHours') || 0,
+          restingBpm: +fd.get('restingBpm') || 0,
+          hrv: +fd.get('hrv') || 0,
+          spo2: +fd.get('spo2') || 0,
+          skinTemp: +fd.get('skinTemp') || 0,
+          sick: fd.get('sick') === 'on',
+          notes: String(fd.get('notes') || '')
+        });
+        saveDays(days);
+        toast('Saved');
+        render();
+      };
+
+      const dates = Object.keys(days).sort().slice(-14);
+      chart = new Chart(document.getElementById('stepsChart'), {
+        type: 'bar',
+        data: { labels: dates, datasets: [{ label: 'Steps', data: dates.map(d => days[d].steps || 0), backgroundColor: '#0f766e' }] },
+        options: { responsive: true, scales: { y: { beginAtZero: true } } }
+      });
+    }
+
+    function renderMonthly(app, days) {
+      const buckets = {};
+      Object.values(days).forEach(r => {
+        if (!r?.date) return;
+        const m = r.date.slice(0, 7);
+        (buckets[m] = buckets[m] || []).push(r);
+      });
+      const rows = Object.keys(buckets).sort().reverse().map(m => {
+        const arr = buckets[m];
+        const steps = arr.reduce((a, b) => a + (+b.steps || 0), 0);
+        const sleep = (arr.reduce((a, b) => a + (+b.sleepHours || 0), 0) / arr.length).toFixed(1);
+        const sick = arr.filter(x => x.sick).length;
+        return `<tr class="border-b dark:border-slate-800"><td class="py-2 px-3 font-semibold">${m}</td><td class="py-2 px-3">${arr.length}</td><td class="py-2 px-3">${steps.toLocaleString()}</td><td class="py-2 px-3">${sleep}h</td><td class="py-2 px-3">${sick}</td></tr>`;
+      }).join('');
+      app.innerHTML = `<section class="bg-white dark:bg-slate-900 border dark:border-slate-800 rounded-2xl p-5 overflow-x-auto"><h2 class="font-bold mb-3">Monthly Roll-Up</h2><table class="w-full text-sm text-left"><thead><tr class="border-b dark:border-slate-800"><th class="py-2 px-3">Month</th><th class="py-2 px-3">Days</th><th class="py-2 px-3">Steps</th><th class="py-2 px-3">Avg Sleep</th><th class="py-2 px-3">Sick Days</th></tr></thead><tbody>${rows || '<tr><td colspan="5" class="p-4 text-slate-400">No entries yet.</td></tr>'}</tbody></table></section>`;
+    }
+
+    function renderGoals(app, day, iso) {
+      const text = localStorage.getItem(GOALS_TEXT_KEY) || '';
+      const plan = JSON.parse(localStorage.getItem(GOALS_PLAN_KEY) || 'null');
+      app.innerHTML = `
+        <div class="grid md:grid-cols-2 gap-6">
+          <section class="bg-white dark:bg-slate-900 border dark:border-slate-800 rounded-2xl p-5 space-y-3">
+            <h2 class="font-bold">Written Goals</h2>
+            <textarea id="goalsBox" rows="9" placeholder="Write anything—sleep targets, step ranges, energy goals..." class="w-full border rounded-xl p-3 text-sm bg-transparent dark:border-slate-700">${esc(text)}</textarea>
+            <div class="flex gap-2">
+              <button id="saveGoalsBtn" type="button" class="border dark:border-slate-700 text-sm px-3.5 py-2 rounded-xl">Save</button>
+              <button id="buildPlanBtn" type="button" class="bg-teal-700 text-white text-sm font-semibold px-4 py-2 rounded-xl">Create Plan From Goals</button>
+            </div>
+          </section>
+          <section class="bg-white dark:bg-slate-900 border dark:border-slate-800 rounded-2xl p-5 space-y-3">
+            <h2 class="font-bold">Action Plan (${esc(iso)})</h2>
+            ${plan?.items?.length ? plan.items.map((it, i) => `
+              <label class="flex items-start gap-2.5 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 text-sm">
+                <input type="checkbox" data-idx="${i}" ${it.done ? 'checked' : ''} class="mt-1 plan-cb" />
+                <span class="${it.done ? 'line-through text-slate-400' : ''}"><strong>[${esc(it.horizon)}]</strong> ${esc(it.text)}</span>
+              </label>`).join('') : '<p class="text-sm text-slate-500">Write goals on the left and click Create Plan From Goals.</p>'}
+          </section>
+        </div>`;
+
+      document.getElementById('saveGoalsBtn').onclick = () => {
+        localStorage.setItem(GOALS_TEXT_KEY, document.getElementById('goalsBox').value);
+        toast('Goals saved');
+      };
+      document.getElementById('buildPlanBtn').onclick = () => {
+        const raw = document.getElementById('goalsBox').value.trim();
+        localStorage.setItem(GOALS_TEXT_KEY, raw);
+        const lines = raw.split(/\r?\n/).map(l => l.replace(/^[-*•\d.)\s]+/, '').trim()).filter(Boolean);
+        const items = [];
+        if (day.sick) items.push({ horizon: 'Today', text: 'Recovery day: prioritize rest and fluids.', done: false });
+        lines.slice(0, 8).forEach((l, i) => items.push({ horizon: i === 0 ? 'Today' : 'This Week', text: l, done: false }));
+        if (!items.length) items.push({ horizon: 'Today', text: 'Write one concrete goal in Written Goals.', done: false });
+        localStorage.setItem(GOALS_PLAN_KEY, JSON.stringify({ items }));
+        toast('Plan generated');
+        render();
+      };
+      document.querySelectorAll('.plan-cb').forEach(cb => cb.onchange = () => {
+        const p = JSON.parse(localStorage.getItem(GOALS_PLAN_KEY) || '{"items":[]}');
+        p.items[+cb.dataset.idx].done = cb.checked;
+        localStorage.setItem(GOALS_PLAN_KEY, JSON.stringify(p));
+        render();
+      });
+    }
+
+    function renderSync(app, days) {
+      app.innerHTML = `
+        <section class="bg-white dark:bg-slate-900 border dark:border-slate-800 rounded-2xl p-5 space-y-4">
+          <h2 class="font-bold">CSV Sync &amp; Backup</h2>
+          <div class="flex flex-wrap gap-2">
+            <button id="tplBtn" type="button" class="border dark:border-slate-700 text-sm px-3.5 py-2 rounded-xl">Download Template CSV</button>
+            <button id="jsonBtn" type="button" class="border dark:border-slate-700 text-sm px-3.5 py-2 rounded-xl">Export JSON Backup</button>
+            <label class="bg-teal-700 text-white text-sm font-semibold px-4 py-2 rounded-xl cursor-pointer">
+              Import CSV <input id="csvInput" type="file" accept=".csv,text/csv" class="hidden" />
+            </label>
+          </div>
+          <p class="text-xs text-slate-500">Headers: <code>date,steps,sleepHours,restingBpm,hrv,spo2,skinTemp,stress,calories,sick</code></p>
+        </section>`;
+
+      document.getElementById('tplBtn').onclick = () => {
+        const csv = 'date,steps,sleepHours,restingBpm,hrv,spo2,skinTemp,stress,calories,sick\n2026-12-17,7500,7.4,62,48,97.5,0.1,30,1900,false\n';
+        const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([csv], { type: 'text/csv' })), download: 'wellspace-template.csv' });
+        a.click();
+      };
+      document.getElementById('jsonBtn').onclick = () => {
+        const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([JSON.stringify(days, null, 2)], { type: 'application/json' })), download: 'wellspace-backup.json' });
+        a.click();
+      };
+      document.getElementById('csvInput').onchange = async (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        const lines = (await file.text()).split(/\r?\n/).filter(Boolean);
+        const headers = lines[0].split(',').map(h => h.trim());
+        let count = 0;
+        for (let i = 1; i < lines.length; i++) {
+          const cols = lines[i].split(',').map(c => c.trim());
+          const row = Object.fromEntries(headers.map((h, idx) => [h, cols[idx]]));
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(row.date || '')) continue;
+          const rec = ensureDay(days, row.date);
+          ['steps','sleepHours','restingBpm','hrv','spo2','skinTemp','stress','calories'].forEach(k => {
+            if (row[k] !== undefined && row[k] !== '' && !Number.isNaN(+row[k])) rec[k] = +row[k];
+          });
+          if (row.sick !== undefined && row.sick !== '') rec.sick = /^(true|1|yes)$/i.test(row.sick);
+          count++;
+        }
+        saveDays(days);
+        toast(`Imported ${count} rows`);
+        render();
+      };
+    }
+
+    document.getElementById('activeDate').value = todayISO();
+    document.getElementById('activeDate').onchange = render;
+    document.getElementById('themeBtn').onclick = () => {
+      localStorage.setItem(THEME_KEY, document.documentElement.classList.contains('dark') ? 'light' : 'dark');
+      applyTheme();
+      render();
+    };
+    applyTheme();
+    render();
+  </script>
 </body>
 </html>
