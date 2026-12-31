@@ -25,4 +25,852 @@
         <div class="w-10 h-10 rounded-xl bg-teal-700 text-white flex items-center justify-center text-xl font-bold shadow-sm">W</div>
         <div>
           <h1 class="text-lg font-bold tracking-tight text-slate-900">WellSpace Health Hub</h1>
-          <p class="text-xs text-slate-500">Fitbit Air &amp;
+          <p class="text-xs text-slate-500">Fitbit Air &amp; Personal Well-Being Tracker</p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2">
+        <label class="text-xs font-medium text-slate-500" for="activeDate">Active Date:</label>
+        <input id="activeDate" type="date" class="text-sm border border-slate-300 rounded-lg px-2.5 py-1.5 bg-slate-50 focus:outline-none focus:ring-2 focus:ring-teal-600" />
+      </div>
+    </div>
+
+    <!-- Navigation Tabs -->
+    <nav id="navTabs" class="max-w-7xl mx-auto px-4 sm:px-6 pb-2.5 flex gap-1.5 overflow-x-auto"></nav>
+  </header>
+
+  <!-- Main Content -->
+  <main id="app" class="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6"></main>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="fixed bottom-5 right-5 bg-slate-900 text-white text-sm px-4 py-2.5 rounded-xl shadow-lg opacity-0 pointer-events-none transition-opacity duration-300 z-50"></div>
+
+  <!-- Day Detail Modal (for Calendar clicks) -->
+  <div id="dayModal" class="fixed inset-0 bg-slate-900/50 hidden items-center justify-center z-50 p-4">
+    <div class="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl max-h-[90vh] overflow-y-auto">
+      <div class="flex items-center justify-between mb-4">
+        <h3 id="modalTitle" class="text-lg font-bold text-slate-900">Day Summary</h3>
+        <button onclick="closeDayModal()" class="text-slate-400 hover:text-slate-700 text-2xl leading-none">&times;</button>
+      </div>
+      <div id="modalBody" class="space-y-3 text-sm"></div>
+      <div class="mt-5 flex justify-end gap-2">
+        <button onclick="closeDayModal()" class="px-4 py-2 rounded-lg border border-slate-300 text-sm font-medium hover:bg-slate-50">Close</button>
+        <button id="modalJumpBtn" class="px-4 py-2 rounded-lg bg-teal-700 text-white text-sm font-medium hover:bg-teal-800">Open in Overview</button>
+      </div>
+    </div>
+  </div>
+
+<script>
+  const STORAGE_KEY = 'wellspace_health_data_v1';
+  const GOALS_KEY = 'wellspace_health_goals_v1';
+  const IMPORT_LOG_KEY = 'wellspace_import_log_v1';
+
+  const DEFAULT_GOALS = {
+    steps: 8000,
+    sleepHours: 7.5,
+    waterGlasses: 8,
+    workoutMins: 30,
+    restingBpm: 65,
+    spo2: 97
+  };
+
+  const TABS = [
+    { id: 'overview', label: 'Overview' },
+    { id: 'calendar', label: 'Calendar' },
+    { id: 'vitals', label: 'Vitals & Sleep' },
+    { id: 'activity', label: 'Activity & Food' },
+    { id: 'sick', label: 'Sick Days & Meds' },
+    { id: 'weekly', label: 'Weekly Summary' },
+    { id: 'sync', label: 'Goals & CSV Sync' }
+  ];
+
+  const MOOD_META = {
+    great: { emoji: '😄', label: 'Great', bg: 'bg-emerald-100 border-emerald-300 text-emerald-900' },
+    good:  { emoji: '🙂', label: 'Good',  bg: 'bg-teal-100 border-teal-300 text-teal-900' },
+    okay:  { emoji: '😐', label: 'Okay',  bg: 'bg-amber-100 border-amber-300 text-amber-900' },
+    low:   { emoji: '😴', label: 'Low',   bg: 'bg-indigo-100 border-indigo-300 text-indigo-900' },
+    sick:  { emoji: '🤒', label: 'Sick',  bg: 'bg-rose-100 border-rose-300 text-rose-900' }
+  };
+
+  let currentTab = 'overview';
+  let advisorMode = 'morning'; // 'morning' | 'night'
+  let calMonthOffset = 0;
+  let charts = {};
+
+  // ---- LocalStorage Helpers ----
+  function getTodayISO() {
+    const d = new Date();
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  }
+
+  function shiftDateISO(iso, days) {
+    const [y, m, d] = iso.split('-').map(Number);
+    const dt = new Date(y, m - 1, d + days);
+    return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+  }
+
+  function loadData() {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      try { return JSON.parse(raw); } catch (e) {}
+    }
+    const seed = generateSampleData();
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(seed));
+    return seed;
+  }
+
+  function saveData(data) {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+  }
+
+  function loadGoals() {
+    const raw = localStorage.getItem(GOALS_KEY);
+    if (raw) {
+      try { return { ...DEFAULT_GOALS, ...JSON.parse(raw) }; } catch (e) {}
+    }
+    return { ...DEFAULT_GOALS };
+  }
+
+  function saveGoals(g) {
+    localStorage.setItem(GOALS_KEY, JSON.stringify(g));
+  }
+
+  function loadImportLogs() {
+    try { return JSON.parse(localStorage.getItem(IMPORT_LOG_KEY) || '[]'); } catch (e) { return []; }
+  }
+
+  function addImportLog(entry) {
+    const logs = loadImportLogs();
+    logs.unshift(entry);
+    localStorage.setItem(IMPORT_LOG_KEY, JSON.stringify(logs.slice(0, 20)));
+  }
+
+  function generateSampleData() {
+    const today = getTodayISO();
+    const data = {};
+    const patterns = [
+      { steps: 9420, sleepHours: 7.8, deepSleep: 1.7, remSleep: 1.9, lightSleep: 4.2, restingBpm: 60, hrv: 64, spo2: 98, skinTemp: 0.0, stress: 28, waterGlasses: 9, mood: 'great', workout: 'Morning Walk (35m)', workoutMins: 35, calories: 1950, meals: ['Oats & eggs', 'Grilled chicken salad', 'Fish curry & rice'], sick: false, symptoms: '', meds: [] },
+      { steps: 7150, sleepHours: 6.9, deepSleep: 1.3, remSleep: 1.5, lightSleep: 4.1, restingBpm: 62, hrv: 58, spo2: 98, skinTemp: 0.1, stress: 42, waterGlasses: 7, mood: 'good', workout: 'Yoga Stretch (20m)', workoutMins: 20, calories: 2080, meals: ['Toast & omelette', 'Chicken wrap', 'Paneer & veggies'], sick: false, symptoms: '', meds: [] },
+      { steps: 10840, sleepHours: 8.1, deepSleep: 1.9, remSleep: 2.1, lightSleep: 4.1, restingBpm: 59, hrv: 69, spo2: 99, skinTemp: -0.1, stress: 24, waterGlasses: 10, mood: 'great', workout: 'Strength Training (45m)', workoutMins: 45, calories: 2150, meals: ['Boiled eggs & milk', 'Grilled fish & corn', 'Chicken stir-fry'], sick: false, symptoms: '', meds: [] },
+      { steps: 5300, sleepHours: 6.1, deepSleep: 1.0, remSleep: 1.2, lightSleep: 3.9, restingBpm: 66, hrv: 46, spo2: 97, skinTemp: 0.4, stress: 58, waterGlasses: 6, mood: 'okay', workout: '', workoutMins: 0, calories: 1850, meals: ['Coffee & nuts', 'Egg fried rice', 'Mushroom soup'], sick: false, symptoms: '', meds: [] },
+      { steps: 2900, sleepHours: 8.5, deepSleep: 1.8, remSleep: 1.4, lightSleep: 5.3, restingBpm: 72, hrv: 38, spo2: 96, skinTemp: 1.1, stress: 68, waterGlasses: 8, mood: 'sick', workout: '', workoutMins: 0, calories: 1500, meals: ['Warm milk & toast', 'Clear chicken soup', 'Khichdi'], sick: true, symptoms: 'Mild fever, sore throat, fatigue', meds: [{ name: 'Paracetamol 500mg', time: '09:00', note: 'After breakfast' }, { name: 'Warm salt gargle', time: '20:30', note: 'Before bed' }] },
+      { steps: 4200, sleepHours: 7.9, deepSleep: 1.6, remSleep: 1.6, lightSleep: 4.7, restingBpm: 68, hrv: 44, spo2: 97, skinTemp: 0.6, stress: 52, waterGlasses: 9, mood: 'low', workout: 'Light Walk (15m)', workoutMins: 15, calories: 1700, meals: ['Scrambled eggs', 'Dal & rice', 'Chicken soup'], sick: true, symptoms: 'Recovering, mild congestion', meds: [{ name: 'Vitamin C 500mg', time: '10:00', note: 'Morning' }] },
+      { steps: 8650, sleepHours: 7.6, deepSleep: 1.6, remSleep: 1.8, lightSleep: 4.2, restingBpm: 61, hrv: 61, spo2: 98, skinTemp: 0.1, stress: 31, waterGlasses: 8, mood: 'good', workout: 'Brisk Walk (30m)', workoutMins: 30, calories: 1980, meals: ['Eggs & bacon', 'Grilled chicken bowl', 'Fish & veggies'], sick: false, symptoms: '', meds: [] }
+    ];
+    for (let i = 13; i >= 0; i--) {
+      const iso = shiftDateISO(today, -i);
+      const p = patterns[(13 - i) % patterns.length];
+      data[iso] = {
+        date: iso,
+        ...p,
+        meals: [...p.meals],
+        meds: p.meds.map(m => ({ ...m })),
+        notes: p.sick ? 'Rested and focused on hydration.' : ''
+      };
+    }
+    return data;
+  }
+
+  function showToast(msg) {
+    const t = document.getElementById('toast');
+    t.textContent = msg;
+    t.classList.remove('opacity-0');
+    clearTimeout(window._toastTimer);
+    window._toastTimer = setTimeout(() => t.classList.add('opacity-0'), 2800);
+  }
+
+  function getActiveDate() {
+    return document.getElementById('activeDate').value || getTodayISO();
+  }
+
+  function ensureDay(data, iso) {
+    if (!data[iso]) {
+      data[iso] = {
+        date: iso,
+        steps: 0, sleepHours: 0, deepSleep: 0, remSleep: 0, lightSleep: 0,
+        restingBpm: 0, hrv: 0, spo2: 0, skinTemp: 0, stress: 0,
+        waterGlasses: 0, mood: 'okay', workout: '', workoutMins: 0,
+        calories: 0, meals: [], sick: false, symptoms: '', meds: [], notes: ''
+      };
+    }
+    return data[iso];
+  }
+
+  function destroyCharts() {
+    Object.values(charts).forEach(c => { try { c.destroy(); } catch (e) {} });
+    charts = {};
+  }
+
+  function renderTabs() {
+    const nav = document.getElementById('navTabs');
+    nav.innerHTML = TABS.map(t => `
+      <button onclick="switchTab('${t.id}')"
+        class="px-3.5 py-1.5 rounded-lg text-sm font-medium whitespace-nowrap transition ${currentTab === t.id ? 'tab-active shadow-sm' : 'tab-inactive'}">
+        ${t.label}
+      </button>
+    `).join('');
+  }
+
+  function switchTab(id) {
+    currentTab = id;
+    renderTabs();
+    render();
+  }
+
+  function setAdvisorMode(mode) {
+    advisorMode = mode;
+    render();
+  }
+
+  function getWeekStart(iso) {
+    const [y, m, d] = iso.split('-').map(Number);
+    const dt = new Date(y, m - 1, d);
+    const day = dt.getDay();
+    const diff = dt.getDate() - day + (day === 0 ? -6 : 1); // Monday start
+    const monday = new Date(y, m - 1, diff);
+    return `${monday.getFullYear()}-${String(monday.getMonth() + 1).padStart(2, '0')}-${String(monday.getDate()).padStart(2, '0')}`;
+  }
+
+  // ---- Main Render Router ----
+  function render() {
+    destroyCharts();
+    const data = loadData();
+    const goals = loadGoals();
+    const iso = getActiveDate();
+    const day = ensureDay(data, iso);
+    const app = document.getElementById('app');
+
+    if (currentTab === 'overview') renderOverview(app, data, goals, day, iso);
+    else if (currentTab === 'calendar') renderCalendar(app, data);
+    else if (currentTab === 'vitals') renderVitals(app, data, day, iso);
+    else if (currentTab === 'activity') renderActivity(app, data, goals, day, iso);
+    else if (currentTab === 'sick') renderSick(app, data, day, iso);
+    else if (currentTab === 'weekly') renderWeekly(app, data, goals);
+    else if (currentTab === 'sync') renderSync(app, data, goals);
+  }
+
+  // ---- 1. Overview ----
+  function renderOverview(app, data, goals, day, iso) {
+    const pct = (val, target) => target > 0 ? Math.min(100, Math.round((val / target) * 100)) : 0;
+    const moodInfo = MOOD_META[day.mood] || MOOD_META.okay;
+
+    const readiness = Math.max(20, Math.min(100, Math.round(
+      ((day.sleepHours / 8) * 35) +
+      ((day.hrv ? Math.min(day.hrv, 80) / 80 : 0.7) * 30) +
+      ((100 - (day.stress || 30)) * 0.25) +
+      (day.sick ? -20 : 10)
+    )));
+
+    const advisorHtml = advisorMode === 'morning' ? `
+      <div class="space-y-2 text-sm text-slate-700">
+        <p class="font-semibold text-teal-800">Today's Pacing Plan (${iso}) — Readiness: ${readiness}/100</p>
+        <ul class="list-disc pl-5 space-y-1">
+          <li><strong>Movement:</strong> ${day.sick ? 'Prioritize rest and gentle stretching only.' : readiness >= 75 ? 'Great day for a full workout (35–45 mins) and hitting your step target.' : 'Keep it moderate—brisk walk or light yoga (20–30 mins).'}</li>
+          <li><strong>Hydration:</strong> Aim for <strong>${goals.waterGlasses} glasses</strong> of water today (currently ${day.waterGlasses}).</li>
+          <li><strong>Watch-outs:</strong> ${day.skinTemp >= 0.5 ? `Skin temp is elevated (+${day.skinTemp}°C)—take it easy and check how your throat/energy feel.` : day.restingBpm >= goals.restingBpm + 5 ? `Resting BPM (${day.restingBpm}) is a bit higher than usual—pace your caffeine and stress.` : 'Vitals look steady and balanced.'}</li>
+        </ul>
+      </div>
+    ` : `
+      <div class="space-y-2 text-sm text-slate-700">
+        <p class="font-semibold text-indigo-800">Night Recap (${iso})</p>
+        <ul class="list-disc pl-5 space-y-1">
+          <li><strong>Activity Recap:</strong> ${day.steps.toLocaleString()} / ${goals.steps.toLocaleString()} steps (${pct(day.steps, goals.steps)}%). Workout: ${day.workout || 'None logged'}.</li>
+          <li><strong>Recovery Prep:</strong> ${day.sleepHours < 7 ? 'You were short on sleep—aim to wind down 30 minutes earlier tonight.' : 'Solid sleep baseline! Keep your bedtime consistent.'}</li>
+          <li><strong>Tomorrow's One Focus:</strong> ${day.sick ? 'Continue fluids, logged meds, and extra sleep.' : day.waterGlasses < goals.waterGlasses ? 'Keep a water bottle nearby in the morning.' : 'Lock in another balanced day of movement and meals.'}</li>
+        </ul>
+      </div>
+    `;
+
+    app.innerHTML = `
+      <!-- Morning / Night Advisor Card -->
+      <section class="card p-5 border-l-4 ${advisorMode === 'morning' ? 'border-l-teal-600' : 'border-l-indigo-600'}">
+        <div class="flex flex-wrap items-center justify-between gap-3 mb-3">
+          <div class="flex items-center gap-2">
+            <span class="text-xl">${advisorMode === 'morning' ? '☀️' : '🌙'}</span>
+            <h2 class="text-base font-bold text-slate-900">Daily Health Guidance</h2>
+          </div>
+          <div class="inline-flex rounded-lg bg-slate-100 p-1">
+            <button onclick="setAdvisorMode('morning')" class="px-3 py-1 rounded-md text-xs font-semibold transition ${advisorMode === 'morning' ? 'bg-white shadow text-teal-700' : 'text-slate-600'}">Morning Plan</button>
+            <button onclick="setAdvisorMode('night')" class="px-3 py-1 rounded-md text-xs font-semibold transition ${advisorMode === 'night' ? 'bg-white shadow text-indigo-700' : 'text-slate-600'}">Night Recap</button>
+          </div>
+        </div>
+        ${advisorHtml}
+      </section>
+
+      <!-- KPI Snapshot Grid -->
+      <section class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
+        <div class="card p-4">
+          <p class="text-xs font-medium text-slate-500">Steps</p>
+          <p class="text-2xl font-bold mt-1">${(day.steps || 0).toLocaleString()}</p>
+          <div class="w-full bg-slate-100 h-1.5 rounded-full mt-2"><div class="bg-teal-600 h-1.5 rounded-full" style="width:${pct(day.steps, goals.steps)}%"></div></div>
+          <p class="text-[11px] text-slate-400 mt-1">Goal: ${goals.steps.toLocaleString()}</p>
+        </div>
+        <div class="card p-4">
+          <p class="text-xs font-medium text-slate-500">Sleep</p>
+          <p class="text-2xl font-bold mt-1">${day.sleepHours || 0}h</p>
+          <div class="w-full bg-slate-100 h-1.5 rounded-full mt-2"><div class="bg-indigo-600 h-1.5 rounded-full" style="width:${pct(day.sleepHours, goals.sleepHours)}%"></div></div>
+          <p class="text-[11px] text-slate-400 mt-1">Goal: ${goals.sleepHours}h</p>
+        </div>
+        <div class="card p-4">
+          <p class="text-xs font-medium text-slate-500">Resting BPM</p>
+          <p class="text-2xl font-bold mt-1">${day.restingBpm || '--'}</p>
+          <p class="text-[11px] text-slate-400 mt-3">HRV: ${day.hrv || '--'} ms</p>
+        </div>
+        <div class="card p-4">
+          <p class="text-xs font-medium text-slate-500">SpO₂</p>
+          <p class="text-2xl font-bold mt-1">${day.spo2 ? day.spo2 + '%' : '--'}</p>
+          <p class="text-[11px] text-slate-400 mt-3">Target: ≥${goals.spo2}%</p>
+        </div>
+        <div class="card p-4">
+          <p class="text-xs font-medium text-slate-500">Skin Temp</p>
+          <p class="text-2xl font-bold mt-1">${day.skinTemp >= 0 ? '+' : ''}${day.skinTemp || 0}°C</p>
+          <p class="text-[11px] text-slate-400 mt-3">Stress: ${day.stress || '--'}/100</p>
+        </div>
+        <div class="card p-4">
+          <p class="text-xs font-medium text-slate-500">Mood &amp; Status</p>
+          <p class="text-2xl font-bold mt-1">${moodInfo.emoji} <span class="text-base font-semibold">${moodInfo.label}</span></p>
+          <p class="text-[11px] mt-3 ${day.sick ? 'text-rose-600 font-semibold' : 'text-emerald-600'}">${day.sick ? '🤒 Sick Day Logged' : '✓ Feeling Well'}</p>
+        </div>
+      </section>
+
+      <!-- Quick Log Form -->
+      <section class="card p-5">
+        <h3 class="text-base font-bold text-slate-900 mb-3">Quick Check-In for ${iso}</h3>
+        <form onsubmit="saveQuickLog(event)" class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-5 gap-3 text-sm">
+          <div><label class="text-xs text-slate-500">Steps</label><input id="ql_steps" type="number" value="${day.steps || ''}" class="w-full mt-1 border rounded-lg px-2.5 py-1.5" /></div>
+          <div><label class="text-xs text-slate-500">Sleep (hrs)</label><input id="ql_sleep" type="number" step="0.1" value="${day.sleepHours || ''}" class="w-full mt-1 border rounded-lg px-2.5 py-1.5" /></div>
+          <div><label class="text-xs text-slate-500">Resting BPM</label><input id="ql_bpm" type="number" value="${day.restingBpm || ''}" class="w-full mt-1 border rounded-lg px-2.5 py-1.5" /></div>
+          <div><label class="text-xs text-slate-500">SpO₂ (%)</label><input id="ql_spo2" type="number" step="0.1" value="${day.spo2 || ''}" class="w-full mt-1 border rounded-lg px-2.5 py-1.5" /></div>
+          <div><label class="text-xs text-slate-500">Skin Temp (±°C)</label><input id="ql_temp" type="number" step="0.1" value="${day.skinTemp ?? ''}" class="w-full mt-1 border rounded-lg px-2.5 py-1.5" /></div>
+          <div><label class="text-xs text-slate-500">HRV (ms)</label><input id="ql_hrv" type="number" value="${day.hrv || ''}" class="w-full mt-1 border rounded-lg px-2.5 py-1.5" /></div>
+          <div><label class="text-xs text-slate-500">Stress (0–100)</label><input id="ql_stress" type="number" value="${day.stress || ''}" class="w-full mt-1 border rounded-lg px-2.5 py-1.5" /></div>
+          <div><label class="text-xs text-slate-500">Water (glasses)</label><input id="ql_water" type="number" value="${day.waterGlasses || ''}" class="w-full mt-1 border rounded-lg px-2.5 py-1.5" /></div>
+          <div>
+            <label class="text-xs text-slate-500">Mood</label>
+            <select id="ql_mood" class="w-full mt-1 border rounded-lg px-2.5 py-1.5 bg-white">
+              ${Object.entries(MOOD_META).map(([k, v]) => `<option value="${k}" ${day.mood === k ? 'selected' : ''}>${v.emoji} ${v.label}</option>`).join('')}
+            </select>
+          </div>
+          <div class="flex items-end">
+            <button type="submit" class="w-full bg-teal-700 hover:bg-teal-800 text-white font-semibold rounded-lg py-2 transition">Save Day</button>
+          </div>
+        </form>
+      </section>
+    `;
+  }
+
+  function saveQuickLog(e) {
+    e.preventDefault();
+    const data = loadData();
+    const iso = getActiveDate();
+    const day = ensureDay(data, iso);
+    day.steps = Number(document.getElementById('ql_steps').value) || 0;
+    day.sleepHours = Number(document.getElementById('ql_sleep').value) || 0;
+    day.restingBpm = Number(document.getElementById('ql_bpm').value) || 0;
+    day.spo2 = Number(document.getElementById('ql_spo2').value) || 0;
+    day.skinTemp = Number(document.getElementById('ql_temp').value) || 0;
+    day.hrv = Number(document.getElementById('ql_hrv').value) || 0;
+    day.stress = Number(document.getElementById('ql_stress').value) || 0;
+    day.waterGlasses = Number(document.getElementById('ql_water').value) || 0;
+    day.mood = document.getElementById('ql_mood').value;
+    if (day.mood === 'sick') day.sick = true;
+    saveData(data);
+    showToast(`Saved check-in for ${iso}`);
+    render();
+  }
+
+  // ---- 2. Calendar ----
+  function renderCalendar(app, data) {
+    const now = new Date();
+    const view = new Date(now.getFullYear(), now.getMonth() + calMonthOffset, 1);
+    const year = view.getFullYear();
+    const month = view.getMonth();
+    const monthName = view.toLocaleString('default', { month: 'long', year: 'numeric' });
+    const firstDay = new Date(year, month, 1).getDay();
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+
+    let cells = '';
+    for (let i = 0; i < firstDay; i++) cells += `<div class="bg-slate-50/50 rounded-xl"></div>`;
+    for (let d = 1; d <= daysInMonth; d++) {
+      const iso = `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      const rec = data[iso];
+      let cls = 'bg-white border-slate-200 text-slate-500';
+      let badge = '';
+      if (rec) {
+        const mKey = rec.sick ? 'sick' : (rec.mood || 'okay');
+        const info = MOOD_META[mKey] || MOOD_META.okay;
+        cls = info.bg;
+        badge = `<div class="text-xl leading-none mt-1">${info.emoji}</div>
+                 <div class="text-[10px] font-medium mt-1 truncate">${(rec.steps || 0).toLocaleString()} stp</div>`;
+      }
+      cells += `
+        <button onclick="openDayModal('${iso}')" class="cal-cell border rounded-xl p-2 text-left flex flex-col justify-between ${cls}">
+          <span class="text-xs font-bold">${d}</span>
+          ${badge}
+        </button>`;
+    }
+
+    app.innerHTML = `
+      <section class="card p-5">
+        <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+          <h2 class="text-lg font-bold text-slate-900">${monthName}</h2>
+          <div class="flex gap-2">
+            <button onclick="calMonthOffset--; render()" class="px-3 py-1.5 border rounded-lg text-sm hover:bg-slate-50">← Prev</button>
+            <button onclick="calMonthOffset=0; render()" class="px-3 py-1.5 border rounded-lg text-sm hover:bg-slate-50">Today</button>
+            <button onclick="calMonthOffset++; render()" class="px-3 py-1.5 border rounded-lg text-sm hover:bg-slate-50">Next →</button>
+          </div>
+        </div>
+        <div class="flex flex-wrap gap-2 mb-4 text-xs">
+          ${Object.values(MOOD_META).map(m => `<span class="px-2.5 py-1 rounded-full border ${m.bg}">${m.emoji} ${m.label}</span>`).join('')}
+        </div>
+        <div class="grid grid-cols-7 gap-2 text-center text-xs font-semibold text-slate-500 mb-2">
+          <div>Sun</div><div>Mon</div><div>Tue</div><div>Wed</div><div>Thu</div><div>Fri</div><div>Sat</div>
+        </div>
+        <div class="grid grid-cols-7 gap-2">${cells}</div>
+      </section>
+    `;
+  }
+
+  function openDayModal(iso) {
+    const data = loadData();
+    const rec = data[iso];
+    document.getElementById('modalTitle').textContent = `Health Snapshot — ${iso}`;
+    document.getElementById('modalBody').innerHTML = rec ? `
+      <div class="grid grid-cols-2 gap-2">
+        <div class="p-2.5 bg-slate-50 rounded-lg"><strong>Steps:</strong> ${(rec.steps || 0).toLocaleString()}</div>
+        <div class="p-2.5 bg-slate-50 rounded-lg"><strong>Sleep:</strong> ${rec.sleepHours || 0}h</div>
+        <div class="p-2.5 bg-slate-50 rounded-lg"><strong>Resting BPM:</strong> ${rec.restingBpm || '--'}</div>
+        <div class="p-2.5 bg-slate-50 rounded-lg"><strong>SpO₂:</strong> ${rec.spo2 || '--'}%</div>
+        <div class="p-2.5 bg-slate-50 rounded-lg"><strong>Skin Temp:</strong> ${rec.skinTemp >= 0 ? '+' : ''}${rec.skinTemp || 0}°C</div>
+        <div class="p-2.5 bg-slate-50 rounded-lg"><strong>Stress:</strong> ${rec.stress || '--'}/100</div>
+      </div>
+      <div class="p-3 bg-slate-50 rounded-lg"><strong>Workout:</strong> ${rec.workout || 'None logged'}</div>
+      <div class="p-3 bg-slate-50 rounded-lg"><strong>Meals:</strong> ${(rec.meals || []).length ? rec.meals.join(', ') : 'None logged'}</div>
+      ${rec.sick ? `<div class="p-3 bg-rose-50 border border-rose-200 rounded-lg text-rose-800"><strong>Sick Day:</strong> ${rec.symptoms || 'No symptoms noted'}<br/><strong>Meds:</strong> ${(rec.meds || []).map(m => `${m.name} (${m.time})`).join(', ') || 'None'}</div>` : ''}
+    ` : `<p class="text-slate-500">No data logged for ${iso} yet.</p>`;
+    document.getElementById('modalJumpBtn').onclick = () => {
+      document.getElementById('activeDate').value = iso;
+      closeDayModal();
+      switchTab('overview');
+    };
+    const modal = document.getElementById('dayModal');
+    modal.classList.remove('hidden');
+    modal.classList.add('flex');
+  }
+
+  function closeDayModal() {
+    const modal = document.getElementById('dayModal');
+    modal.classList.add('hidden');
+    modal.classList.remove('flex');
+  }
+
+  // ---- 3. Vitals & Sleep ----
+  function renderVitals(app, data, day, iso) {
+    const dates = Object.keys(data).sort().slice(-14);
+    app.innerHTML = `
+      <div class="grid md:grid-cols-2 gap-6">
+        <section class="card p-5">
+          <h3 class="text-base font-bold mb-3">Sleep Duration (Last 14 Days)</h3>
+          <canvas id="sleepChart" height="200"></canvas>
+        </section>
+        <section class="card p-5">
+          <h3 class="text-base font-bold mb-3">Resting BPM &amp; HRV</h3>
+          <canvas id="heartChart" height="200"></canvas>
+        </section>
+        <section class="card p-5">
+          <h3 class="text-base font-bold mb-3">Blood Oxygen (SpO₂ %) &amp; Stress</h3>
+          <canvas id="spo2Chart" height="200"></canvas>
+        </section>
+        <section class="card p-5">
+          <h3 class="text-base font-bold mb-3">Skin Temperature Variation (±°C)</h3>
+          <canvas id="tempChart" height="200"></canvas>
+        </section>
+      </div>
+    `;
+
+    const labels = dates.map(d => d.slice(5));
+    charts.sleep = new Chart(document.getElementById('sleepChart'), {
+      type: 'bar',
+      data: {
+        labels,
+        datasets: [{ label: 'Hours Slept', data: dates.map(d => data[d].sleepHours || 0), backgroundColor: '#4f46e5', borderRadius: 6 }]
+      },
+      options: { responsive: true, scales: { y: { beginAtZero: true } } }
+    });
+    charts.heart = new Chart(document.getElementById('heartChart'), {
+      type: 'line',
+      data: {
+        labels,
+        datasets: [
+          { label: 'Resting BPM', data: dates.map(d => data[d].restingBpm || null), borderColor: '#e11d48', tension: 0.3 },
+          { label: 'HRV (ms)', data: dates.map(d => data[d].hrv || null), borderColor: '#0f766e', tension: 0.3 }
+        ]
+      },
+      options: { responsive: true }
+    });
+    charts.spo2 = new Chart(document.getElementById('spo2Chart'), {
+      type: 'line',
+      data: {
+        labels,
+        datasets: [
+          { label: 'SpO₂ %', data: dates.map(d => data[d].spo2 || null), borderColor: '#0284c7', tension: 0.3 },
+          { label: 'Stress', data: dates.map(d => data[d].stress || null), borderColor: '#f59e0b', tension: 0.3 }
+        ]
+      },
+      options: { responsive: true }
+    });
+    charts.temp = new Chart(document.getElementById('tempChart'), {
+      type: 'bar',
+      data: {
+        labels,
+        datasets: [{ label: 'Temp Δ (°C)', data: dates.map(d => data[d].skinTemp || 0), backgroundColor: dates.map(d => (data[d].skinTemp || 0) >= 0.5 ? '#e11d48' : '#14b8a6'), borderRadius: 4 }]
+      },
+      options: { responsive: true }
+    });
+  }
+
+  // ---- 4. Activity & Food ----
+  function renderActivity(app, data, goals, day, iso) {
+    app.innerHTML = `
+      <div class="grid md:grid-cols-2 gap-6">
+        <section class="card p-5 space-y-4">
+          <h3 class="text-base font-bold">Workout &amp; Calories (${iso})</h3>
+          <form onsubmit="saveActivity(event)" class="space-y-3 text-sm">
+            <div><label class="text-xs text-slate-500">Workout Description</label><input id="act_workout" type="text" value="${day.workout || ''}" placeholder="e.g. Strength Training, Brisk Walk" class="w-full mt-1 border rounded-lg px-3 py-2" /></div>
+            <div class="grid grid-cols-2 gap-3">
+              <div><label class="text-xs text-slate-500">Duration (mins)</label><input id="act_mins" type="number" value="${day.workoutMins || ''}" class="w-full mt-1 border rounded-lg px-3 py-2" /></div>
+              <div><label class="text-xs text-slate-500">Calories (kcal)</label><input id="act_cal" type="number" value="${day.calories || ''}" class="w-full mt-1 border rounded-lg px-3 py-2" /></div>
+            </div>
+            <button type="submit" class="bg-teal-700 hover:bg-teal-800 text-white font-semibold px-4 py-2 rounded-lg">Save Activity</button>
+          </form>
+        </section>
+
+        <section class="card p-5 space-y-4">
+          <h3 class="text-base font-bold">Food &amp; Meal Log (${iso})</h3>
+          <form onsubmit="addMeal(event)" class="flex gap-2">
+            <input id="meal_input" type="text" required placeholder="e.g. Scrambled eggs & toast" class="flex-1 border rounded-lg px-3 py-2 text-sm" />
+            <button type="submit" class="bg-teal-700 hover:bg-teal-800 text-white font-semibold px-4 py-2 rounded-lg text-sm">Add</button>
+          </form>
+          <ul class="space-y-2 text-sm">
+            ${(day.meals || []).map((m, i) => `
+              <li class="flex items-center justify-between bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
+                <span>${m}</span>
+                <button onclick="removeMeal(${i})" class="text-rose-500 hover:text-rose-700 text-xs font-semibold">Remove</button>
+              </li>
+            `).join('') || '<li class="text-slate-400">No meals logged for this day yet.</li>'}
+          </ul>
+        </section>
+      </div>
+    `;
+  }
+
+  function saveActivity(e) {
+    e.preventDefault();
+    const data = loadData();
+    const day = ensureDay(data, getActiveDate());
+    day.workout = document.getElementById('act_workout').value.trim();
+    day.workoutMins = Number(document.getElementById('act_mins').value) || 0;
+    day.calories = Number(document.getElementById('act_cal').value) || 0;
+    saveData(data);
+    showToast('Activity saved!');
+    render();
+  }
+
+  function addMeal(e) {
+    e.preventDefault();
+    const data = loadData();
+    const day = ensureDay(data, getActiveDate());
+    day.meals = day.meals || [];
+    day.meals.push(document.getElementById('meal_input').value.trim());
+    saveData(data);
+    render();
+  }
+
+  function removeMeal(idx) {
+    const data = loadData();
+    const day = ensureDay(data, getActiveDate());
+    day.meals.splice(idx, 1);
+    saveData(data);
+    render();
+  }
+
+  // ---- 5. Sick Days & Meds ----
+  function renderSick(app, data, day, iso) {
+    const sickDays = Object.values(data).filter(d => d.sick || (d.meds && d.meds.length)).sort((a, b) => b.date.localeCompare(a.date));
+    app.innerHTML = `
+      <div class="grid md:grid-cols-2 gap-6">
+        <section class="card p-5 space-y-4">
+          <h3 class="text-base font-bold">Sick Day &amp; Medication Logger (${iso})</h3>
+          <form onsubmit="saveSickStatus(event)" class="space-y-3 text-sm">
+            <label class="flex items-center gap-2 font-medium text-rose-700">
+              <input id="sick_flag" type="checkbox" ${day.sick ? 'checked' : ''} class="w-4 h-4 accent-rose-600" />
+              Mark ${iso} as a Sick / Recovery Day
+            </label>
+            <div>
+              <label class="text-xs text-slate-500">Symptoms</label>
+              <input id="sick_symptoms" type="text" value="${day.symptoms || ''}" placeholder="e.g. Fever, sore throat, headache" class="w-full mt-1 border rounded-lg px-3 py-2" />
+            </div>
+            <button type="submit" class="bg-rose-600 hover:bg-rose-700 text-white font-semibold px-4 py-2 rounded-lg">Update Status</button>
+          </form>
+
+          <hr class="border-slate-200" />
+          <form onsubmit="addMed(event)" class="grid grid-cols-1 sm:grid-cols-3 gap-2 text-sm">
+            <input id="med_name" type="text" required placeholder="Medication name" class="sm:col-span-2 border rounded-lg px-3 py-2" />
+            <input id="med_time" type="time" value="09:00" class="border rounded-lg px-3 py-2" />
+            <input id="med_note" type="text" placeholder="Note (e.g. after food)" class="sm:col-span-2 border rounded-lg px-3 py-2" />
+            <button type="submit" class="bg-slate-800 hover:bg-slate-900 text-white font-semibold px-3 py-2 rounded-lg">Add Med</button>
+          </form>
+          <ul class="space-y-2 text-sm">
+            ${(day.meds || []).map((m, i) => `
+              <li class="flex items-center justify-between bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">
+                <span><strong>${m.name}</strong> at ${m.time} ${m.note ? `— ${m.note}` : ''}</span>
+                <button onclick="removeMed(${i})" class="text-rose-600 text-xs font-semibold">Remove</button>
+              </li>
+            `).join('') || '<li class="text-slate-400">No medications logged for this day.</li>'}
+          </ul>
+        </section>
+
+        <section class="card p-5">
+          <h3 class="text-base font-bold mb-3">Sick &amp; Med History</h3>
+          <div class="space-y-3 max-h-[420px] overflow-y-auto">
+            ${sickDays.map(s => `
+              <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 text-sm">
+                <div class="flex justify-between font-bold">
+                  <span>${s.date}</span>
+                  <span class="${s.sick ? 'text-rose-600' : 'text-slate-500'}">${s.sick ? '🤒 Sick Day' : '💊 Meds Logged'}</span>
+                </div>
+                ${s.symptoms ? `<p class="text-slate-600 mt-1">${s.symptoms}</p>` : ''}
+                ${(s.meds || []).length ? `<p class="text-xs text-slate-500 mt-1">Meds: ${s.meds.map(m => `${m.name} (${m.time})`).join(', ')}</p>` : ''}
+              </div>
+            `).join('') || '<p class="text-slate-400 text-sm">No sick days recorded yet.</p>'}
+          </div>
+        </section>
+      </div>
+    `;
+  }
+
+  function saveSickStatus(e) {
+    e.preventDefault();
+    const data = loadData();
+    const day = ensureDay(data, getActiveDate());
+    day.sick = document.getElementById('sick_flag').checked;
+    day.symptoms = document.getElementById('sick_symptoms').value.trim();
+    if (day.sick) day.mood = 'sick';
+    saveData(data);
+    showToast('Sick day status updated');
+    render();
+  }
+
+  function addMed(e) {
+    e.preventDefault();
+    const data = loadData();
+    const day = ensureDay(data, getActiveDate());
+    day.meds = day.meds || [];
+    day.meds.push({
+      name: document.getElementById('med_name').value.trim(),
+      time: document.getElementById('med_time').value,
+      note: document.getElementById('med_note').value.trim()
+    });
+    saveData(data);
+    render();
+  }
+
+  function removeMed(idx) {
+    const data = loadData();
+    const day = ensureDay(data, getActiveDate());
+    day.meds.splice(idx, 1);
+    saveData(data);
+    render();
+  }
+
+  // ---- 6. Weekly Summary ----
+  function renderWeekly(app, data, goals) {
+    const buckets = {};
+    Object.values(data).forEach(rec => {
+      const wk = getWeekStart(rec.date);
+      if (!buckets[wk]) buckets[wk] = [];
+      buckets[wk].push(rec);
+    });
+    const weeks = Object.keys(buckets).sort().reverse();
+
+    const rows = weeks.map(wk => {
+      const arr = buckets[wk];
+      const avg = fn => (arr.reduce((a, b) => a + (fn(b) || 0), 0) / arr.length).toFixed(1);
+      const totalSteps = arr.reduce((a, b) => a + (b.steps || 0), 0);
+      const sickCount = arr.filter(x => x.sick).length;
+      return `
+        <tr class="border-b border-slate-100 hover:bg-slate-50">
+          <td class="py-3 px-3 font-semibold">Week of ${wk}</td>
+          <td class="py-3 px-3">${arr.length} days</td>
+          <td class="py-3 px-3">${totalSteps.toLocaleString()}</td>
+          <td class="py-3 px-3">${avg(x => x.sleepHours)}h</td>
+          <td class="py-3 px-3">${avg(x => x.restingBpm)} bpm</td>
+          <td class="py-3 px-3">${avg(x => x.spo2)}%</td>
+          <td class="py-3 px-3">${sickCount ? `<span class="text-rose-600 font-semibold">${sickCount}</span>` : '0'}</td>
+        </tr>`;
+    }).join('');
+
+    app.innerHTML = `
+      <section class="card p-5 overflow-x-auto">
+        <h2 class="text-lg font-bold mb-3">Weekly Summaries (Monday – Sunday)</h2>
+        <table class="w-full text-sm text-left">
+          <thead class="bg-slate-100 text-slate-600 text-xs uppercase">
+            <tr>
+              <th class="py-2.5 px-3">Week</th>
+              <th class="py-2.5 px-3">Logged</th>
+              <th class="py-2.5 px-3">Total Steps</th>
+              <th class="py-2.5 px-3">Avg Sleep</th>
+              <th class="py-2.5 px-3">Avg BPM</th>
+              <th class="py-2.5 px-3">Avg SpO₂</th>
+              <th class="py-2.5 px-3">Sick Days</th>
+            </tr>
+          </thead>
+          <tbody>${rows || '<tr><td colspan="7" class="p-4 text-slate-400">No data yet.</td></tr>'}</tbody>
+        </table>
+      </section>
+    `;
+  }
+
+  // ---- 7. Goals & CSV Sync (Merge-by-Date) ----
+  function renderSync(app, data, goals) {
+    const logs = loadImportLogs();
+    app.innerHTML = `
+      <div class="grid md:grid-cols-2 gap-6">
+        <section class="card p-5 space-y-4">
+          <h3 class="text-base font-bold">Daily Health Goals</h3>
+          <form onsubmit="saveGoalsForm(event)" class="grid grid-cols-2 gap-3 text-sm">
+            <div><label class="text-xs text-slate-500">Steps / day</label><input id="g_steps" type="number" value="${goals.steps}" class="w-full mt-1 border rounded-lg px-3 py-1.5" /></div>
+            <div><label class="text-xs text-slate-500">Sleep (hrs)</label><input id="g_sleep" type="number" step="0.1" value="${goals.sleepHours}" class="w-full mt-1 border rounded-lg px-3 py-1.5" /></div>
+            <div><label class="text-xs text-slate-500">Water (glasses)</label><input id="g_water" type="number" value="${goals.waterGlasses}" class="w-full mt-1 border rounded-lg px-3 py-1.5" /></div>
+            <div><label class="text-xs text-slate-500">Workout (mins)</label><input id="g_workout" type="number" value="${goals.workoutMins}" class="w-full mt-1 border rounded-lg px-3 py-1.5" /></div>
+            <div><label class="text-xs text-slate-500">Target Resting BPM</label><input id="g_bpm" type="number" value="${goals.restingBpm}" class="w-full mt-1 border rounded-lg px-3 py-1.5" /></div>
+            <div><label class="text-xs text-slate-500">Target SpO₂ (%)</label><input id="g_spo2" type="number" value="${goals.spo2}" class="w-full mt-1 border rounded-lg px-3 py-1.5" /></div>
+            <div class="col-span-2"><button type="submit" class="bg-teal-700 hover:bg-teal-800 text-white font-semibold px-4 py-2 rounded-lg">Save Goals</button></div>
+          </form>
+        </section>
+
+        <section class="card p-5 space-y-4">
+          <h3 class="text-base font-bold">CSV Import (Safe Merge-by-Date)</h3>
+          <p class="text-xs text-slate-600">Uploading a new CSV keeps all previous days intact and never erases your mood, meals, workouts, sick days, or meds.</p>
+          <div class="flex flex-wrap gap-2">
+            <label class="cursor-pointer bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold px-4 py-2 rounded-lg">
+              Upload CSV File
+              <input type="file" accept=".csv" class="hidden" onchange="handleCsvUpload(event)" />
+            </label>
+            <button onclick="downloadCsvTemplate()" class="border border-slate-300 text-sm font-medium px-4 py-2 rounded-lg hover:bg-slate-50">Download CSV Template</button>
+          </div>
+          <div class="flex flex-wrap gap-2 pt-2 border-t border-slate-100">
+            <button onclick="exportJsonBackup()" class="border border-slate-300 text-xs font-medium px-3 py-1.5 rounded-lg hover:bg-slate-50">Backup All Data (JSON)</button>
+            <label class="cursor-pointer border border-slate-300 text-xs font-medium px-3 py-1.5 rounded-lg hover:bg-slate-50">
+              Restore JSON Backup
+              <input type="file" accept=".json" class="hidden" onchange="handleJsonRestore(event)" />
+            </label>
+          </div>
+          <div class="pt-2 border-t border-slate-100">
+            <p class="text-xs font-semibold text-slate-500 mb-1">Recent Imports</p>
+            <ul class="text-xs text-slate-600 space-y-1">
+              ${logs.map(l => `<li>• ${l.time} — <strong>${l.file}</strong> (${l.count} row(s) merged)</li>`).join('') || '<li class="text-slate-400">No CSV imports yet.</li>'}
+            </ul>
+          </div>
+        </section>
+      </div>
+    `;
+  }
+
+  function saveGoalsForm(e) {
+    e.preventDefault();
+    saveGoals({
+      steps: Number(document.getElementById('g_steps').value) || 8000,
+      sleepHours: Number(document.getElementById('g_sleep').value) || 7.5,
+      waterGlasses: Number(document.getElementById('g_water').value) || 8,
+      workoutMins: Number(document.getElementById('g_workout').value) || 30,
+      restingBpm: Number(document.getElementById('g_bpm').value) || 65,
+      spo2: Number(document.getElementById('g_spo2').value) || 97
+    });
+    showToast('Goals updated!');
+    render();
+  }
+
+  function handleCsvUpload(e) {
+    const file = e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = ev => {
+      const lines = ev.target.result.split(/\r?\n/).filter(l => l.trim());
+      if (lines.length < 2) { showToast('CSV appears empty.'); return; }
+      const headers = lines[0].split(',').map(h => h.trim().toLowerCase());
+      const data = loadData();
+      let merged = 0;
+
+      for (let i = 1; i < lines.length; i++) {
+        const cols = lines[i].split(',').map(c => c.trim());
+        const row = {};
+        headers.forEach((h, idx) => row[h] = cols[idx]);
+        const iso = row.date || row.day;
+        if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) continue;
+        const d = ensureDay(data, iso);
+        if (row.steps) d.steps = Number(row.steps);
+        if (row.sleephours || row.sleep) d.sleepHours = Number(row.sleephours || row.sleep);
+        if (row.restingbpm || row.bpm) d.restingBpm = Number(row.restingbpm || row.bpm);
+        if (row.hrv) d.hrv = Number(row.hrv);
+        if (row.spo2) d.spo2 = Number(row.spo2);
+        if (row.skintemp || row.temp) d.skinTemp = Number(row.skintemp || row.temp);
+        if (row.stress) d.stress = Number(row.stress);
+        if (row.calories) d.calories = Number(row.calories);
+        merged++;
+      }
+      saveData(data);
+      addImportLog({ file: file.name, count: merged, time: new Date().toLocaleString() });
+      showToast(`Merged ${merged} day(s) without overwriting manual logs!`);
+      render();
+    };
+    reader.readAsText(file);
+  }
+
+  function downloadCsvTemplate() {
+    const csv = 'date,steps,sleepHours,restingBpm,hrv,spo2,skinTemp,stress,calories\n' +
+      `${getTodayISO()},8500,7.5,61,60,98,0.0,32,1950\n`;
+    const blob = new Blob([csv], { type: 'text/csv' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'wellspace-template.csv';
+    a.click();
+  }
+
+  function exportJsonBackup() {
+    const blob = new Blob([JSON.stringify({ data: loadData(), goals: loadGoals() }, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `wellspace-backup-${getTodayISO()}.json`;
+    a.click();
+  }
+
+  function handleJsonRestore(e) {
+    const file = e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = ev => {
+      try {
+        const parsed = JSON.parse(ev.target.result);
+        if (parsed.data) saveData(parsed.data);
+        if (parsed.goals) saveGoals(parsed.goals);
+        showToast('Backup restored!');
+        render();
+      } catch (err) {
+        showToast('Invalid JSON backup file.');
+      }
+    };
+    reader.readAsText(file);
+  }
+
+  // ---- Init ----
+  document.getElementById('activeDate').value = getTodayISO();
+  document.getElementById('activeDate').addEventListener('change', render);
+  renderTabs();
+  render();
+</script>
+</body>
+</html>
