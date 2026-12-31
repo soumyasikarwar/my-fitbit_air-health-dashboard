@@ -6,7 +6,8 @@ const TABS = [
   { id: 'sick', label: 'Sick Days & Meds' },
   { id: 'weekly', label: 'Weekly Summary' },
   { id: 'monthly', label: 'Monthly Summary' },
-  { id: 'sync', label: 'Goals & CSV Sync' }
+  { id: 'goals', label: 'Goals' },
+  { id: 'sync', label: 'CSV Sync' }
 ];
 let currentTab = 'overview', advisorMode = 'morning', calMonthOffset = 0, charts = {};
 
@@ -40,6 +41,7 @@ function render() {
   else if (currentTab === 'weekly') renderWeekly(app, data);
   else if (currentTab === 'monthly') renderMonthly(app, data);
   else if (currentTab === 'sync') renderSync(app, data, goals);
+  else if (currentTab === 'goals') renderGoals(app, data, goals, day, iso);
 }
 
 document.getElementById('activeDate').value = getTodayISO();
