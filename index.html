@@ -1,1 +1,515 @@
+<!-- ... existing code ... -->
+    const STORAGE_KEY = 'wellspace_health_data_v1';
+    const GOALS_KEY = 'wellspace_health_goals_v1';
+    const IMPORT_LOG_KEY = 'wellspace_import_log_v1';
 
+    // Default daily goals
+    const DEFAULT_GOALS = {
+      steps: 8000,
+      sleepHours: 7.5,
+      waterGlasses: 8,
+      workoutMins: 30
+    };
+
+    // Navigation Tabs Definition
+    const TABS = [
+      { id: 'overview', label: 'Overview', icon: 'layout-dashboard', subtitle: 'Your daily well-being snapshot at a glance.' },
+      { id: 'weekly', label: 'Weekly Summary', icon: 'bar-chart-3', subtitle: 'Monday–Sunday rollups and week-over-week health trends.' },
+      { id: 'calendar', label: 'Health Calendar', icon: 'calendar-days', subtitle: 'See your overall health history painted in colors & emojis.' },
+      { id: 'vitals', label: 'Vitals & Recovery', icon: 'activity', subtitle: 'Track Sleep, Readiness, BPM, Blood Oxygen, Skin Temp & Stress.' },
+      { id: 'activity', label: 'Activity & Food', icon: 'utensils', subtitle: 'Log your workouts, meals, calories, and daily water.' },
+      { id: 'sick', label: 'Sick Days & Meds', icon: 'pill', subtitle: 'Keep a clear log of unwell days, symptoms, and medications.' },
+      { id: 'sync', label: 'Goals & Data Sync', icon: 'sliders-horizontal', subtitle: 'Adjust targets, safely merge CSVs, and back up your data.' }
+    ];
+<!-- ... existing code ... -->
+    // Application State
+    let state = {
+      activeTab: 'overview',
+      overviewMode: 'morning', // 'morning' | 'night'
+      selectedDate: formatDateISO(new Date()),
+      calendarYear: new Date().getFullYear(),
+      calendarMonth: new Date().getMonth(),
+      vitalsRange: 7,
+      data: {},       // keyed by 'YYYY-MM-DD'
+      goals: { ...DEFAULT_GOALS },
+      importLogs: []  // history of safe CSV merges
+    };
+<!-- ... existing code ... -->
+    /* ==================== EMPTY DAY TEMPLATE ==================== */
+    function createEmptyDay(dateStr) {
+      return {
+        date: dateStr,
+        steps: 0,
+        activeMinutes: 0,
+        sleepHours: 0,
+        sleepQuality: '', // Great, Good, Fair, Poor
+        sleepStages: { deep: 0, rem: 0, light: 0 },
+        readiness: 0,     // 0-100 Fitbit/Google Health readiness score
+        calories: 0,      // Optional daily total calories from CSV
+        bpm: 0,           // Resting Heart Rate
+        spo2: 0,          // Blood Oxygen %
+        skinTemp: 0,      // °C variation e.g. +0.1
+        stress: 0,        // 1-10
+        mood: '',         // great, good, okay, tired, stressed, unwell
+        water: 0,         // glasses
+        workouts: [],     // { type, duration, intensity, notes }
+        meals: [],        // { category, description, calories }
+        sick: {
+          isSick: false,
+          symptoms: [],
+          notes: ''
+        },
+        meds: []          // { name, dosage, time, reason }
+      };
+    }
+<!-- ... existing code ... -->
+    /* ==================== LOCALSTORAGE PERSISTENCE ==================== */
+    function persistData() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(state.data));
+        localStorage.setItem(GOALS_KEY, JSON.stringify(state.goals));
+        localStorage.setItem(IMPORT_LOG_KEY, JSON.stringify(state.importLogs.slice(0, 20)));
+      } catch (e) {
+        console.error('Could not save to localStorage:', e);
+        showToast('Warning: Could not save locally (storage full?)', 'coral');
+      }
+    }
+
+    function loadData() {
+      try {
+        const savedData = localStorage.getItem(STORAGE_KEY);
+        const savedGoals = localStorage.getItem(GOALS_KEY);
+        const savedLogs = localStorage.getItem(IMPORT_LOG_KEY);
+        if (savedGoals) state.goals = { ...DEFAULT_GOALS, ...JSON.parse(savedGoals) };
+        if (savedLogs) state.importLogs = JSON.parse(savedLogs);
+        if (savedData && Object.keys(JSON.parse(savedData)).length > 0) {
+          state.data = JSON.parse(savedData);
+        } else {
+          seedDemoData();
+        }
+      } catch (e) {
+        console.error('Failed to load saved data, seeding demo:', e);
+        seedDemoData();
+      }
+    }
+<!-- ... existing code ... -->
+    /* ==================== MAIN RENDER ROUTER ==================== */
+    function renderActiveTab() {
+      destroyCharts();
+      const container = document.getElementById('tabContent');
+      switch (state.activeTab) {
+        case 'overview': renderOverview(container); break;
+        case 'weekly': renderWeeklySummary(container); break;
+        case 'calendar': renderCalendar(container); break;
+        case 'vitals': renderVitals(container); break;
+        case 'activity': renderActivity(container); break;
+        case 'sick': renderSick(container); break;
+        case 'sync': renderSync(container); break;
+      }
+      if (window.lucide) lucide.createIcons();
+    }
+
+    /* ==================== MORNING PLAN vs NIGHT RECAP INSIGHTS ==================== */
+    function computeReadinessScore(day) {
+      if (day.readiness && day.readiness > 0) return Math.round(day.readiness);
+      // Estimate readiness if not explicitly imported
+      let score = 70;
+      if (day.sleepHours >= 7.5) score += 12;
+      else if (day.sleepHours > 0 && day.sleepHours < 6.5) score -= 12;
+      if (day.bpm > 0 && day.bpm <= 64) score += 8;
+      else if (day.bpm >= 70) score -= 10;
+      if (day.stress > 0 && day.stress <= 4) score += 6;
+      else if (day.stress >= 7) score -= 10;
+      if (day.sick?.isSick) score -= 22;
+      return Math.max(25, Math.min(99, score));
+    }
+
+    function setOverviewMode(mode) {
+      state.overviewMode = mode;
+      renderActiveTab();
+    }
+
+    function buildGuidanceCard(day) {
+      const prevDate = parseDateISO(state.selectedDate);
+      prevDate.setDate(prevDate.getDate() - 1);
+      const yDay = getDayData(formatDateISO(prevDate));
+      const readiness = computeReadinessScore(day);
+      const totalWorkoutMins = day.workouts.reduce((s, w) => s + (Number(w.duration) || 0), 0);
+      const mealCals = day.meals.reduce((s, m) => s + (Number(m.calories) || 0), 0);
+
+      if (state.overviewMode === 'morning') {
+        const isElevatedTemp = day.skinTemp >= 0.4;
+        const isHighBpm = day.bpm >= 70;
+        const isSick = day.sick?.isSick;
+
+        let intensity = 'Moderate — steady pace & normal routine';
+        let tip = `Aim for ${state.goals.waterGlasses} glasses of water and a 10-minute sunlight walk.`;
+        let watchOut = 'Vitals look steady compared to your baseline.';
+
+        if (isSick || readiness < 55) {
+          intensity = 'Rest / Gentle Mobility — prioritize recovery today';
+          tip = 'Focus on warm fluids, light meals, and extra rest instead of pushing workouts.';
+          watchOut = isSick
+            ? 'Sick day is active—log symptoms and meds to track recovery.'
+            : 'Low readiness/sleep detected. Avoid intense cardio or late caffeine.';
+        } else if (readiness >= 80 && !isElevatedTemp) {
+          intensity = 'High — great day for strength training or a brisk run';
+          tip = `Yesterday you logged ${yDay.steps.toLocaleString()} steps. You are well recovered to push your goals today!`;
+        }
+
+        if (isElevatedTemp || isHighBpm) {
+          watchOut = `Watch-out: ${isElevatedTemp ? `Skin temp is +${day.skinTemp.toFixed(1)}°C` : ''}${isElevatedTemp && isHighBpm ? ' and ' : ''}${isHighBpm ? `Resting BPM is ${day.bpm}` : ''}. Pace yourself.`;
+        }
+
+        return `
+          <div class="bg-gradient-to-br from-amber-50 to-white rounded-3xl p-5 sm:p-6 shadow-sm border border-amber-200/70 mb-6">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+              <div class="flex items-center gap-3">
+                <div class="w-10 h-10 rounded-2xl bg-amber-100 text-amber-600 flex items-center justify-center text-xl shadow-xs">☀️</div>
+                <div>
+                  <h3 class="font-bold text-brand-slate">Morning Plan</h3>
+                  <p class="text-xs text-brand-muted">Based on today's sleep, readiness (${readiness}/100) & yesterday's load</p>
+                </div>
+              </div>
+              <div class="inline-flex bg-white p-1 rounded-2xl border border-slate-200/80 shadow-xs self-start">
+                <button onclick="setOverviewMode('morning')" class="px-3.5 py-1.5 rounded-xl text-xs font-semibold transition bg-amber-500 text-white shadow-xs">☀️ Morning Plan</button>
+                <button onclick="setOverviewMode('night')" class="px-3.5 py-1.5 rounded-xl text-xs font-semibold transition text-brand-muted hover:text-brand-slate">🌙 Night Recap</button>
+              </div>
+            </div>
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+              <div class="bg-white/90 rounded-2xl p-3.5 border border-amber-100">
+                <p class="font-semibold text-amber-700 mb-1">Recommended Pace</p>
+                <p class="text-brand-slate leading-relaxed">${intensity}</p>
+              </div>
+              <div class="bg-white/90 rounded-2xl p-3.5 border border-amber-100">
+                <p class="font-semibold text-amber-700 mb-1">Recovery & Hydration</p>
+                <p class="text-brand-slate leading-relaxed">${tip}</p>
+              </div>
+              <div class="bg-white/90 rounded-2xl p-3.5 border border-amber-100">
+                <p class="font-semibold text-amber-700 mb-1">Vital Watch-Outs</p>
+                <p class="text-brand-slate leading-relaxed">${watchOut}</p>
+              </div>
+            </div>
+          </div>
+        `;
+      } else {
+        const stepsMet = day.steps >= state.goals.steps;
+        const waterMet = day.water >= state.goals.waterGlasses;
+        const doTomorrow = day.sick?.isSick
+          ? 'Keep resting, stay hydrated, and update tomorrow morning’s CSV after sleep.'
+          : (!stepsMet ? `Add a short 15-min walk tomorrow to hit your ${state.goals.steps.toLocaleString()} step goal.` : 'Keep your consistent sleep window and balanced nutrition going tomorrow!');
+        const avoidTomorrow = day.stress >= 6
+          ? 'Avoid over-scheduling back-to-back tasks and limit screens 45 mins before bed.'
+          : (day.sleepHours > 0 && day.sleepHours < 6.5 ? 'Avoid heavy workouts or late caffeine until sleep catches up.' : 'Avoid skipping water breaks during busy afternoons.');
+
+        return `
+          <div class="bg-gradient-to-br from-indigo-50 to-white rounded-3xl p-5 sm:p-6 shadow-sm border border-indigo-200/70 mb-6">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+              <div class="flex items-center gap-3">
+                <div class="w-10 h-10 rounded-2xl bg-indigo-100 text-indigo-600 flex items-center justify-center text-xl shadow-xs">🌙</div>
+                <div>
+                  <h3 class="font-bold text-brand-slate">Night Recap</h3>
+                  <p class="text-xs text-brand-muted">How your body performed today & simple tweaks for tomorrow</p>
+                </div>
+              </div>
+              <div class="inline-flex bg-white p-1 rounded-2xl border border-slate-200/80 shadow-xs self-start">
+                <button onclick="setOverviewMode('morning')" class="px-3.5 py-1.5 rounded-xl text-xs font-semibold transition text-brand-muted hover:text-brand-slate">☀️ Morning Plan</button>
+                <button onclick="setOverviewMode('night')" class="px-3.5 py-1.5 rounded-xl text-xs font-semibold transition bg-indigo-600 text-white shadow-xs">🌙 Night Recap</button>
+              </div>
+            </div>
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+              <div class="bg-white/90 rounded-2xl p-3.5 border border-indigo-100">
+                <p class="font-semibold text-indigo-700 mb-1">Today's Performance</p>
+                <p class="text-brand-slate leading-relaxed">${day.steps.toLocaleString()} steps • ${totalWorkoutMins}m workouts • ${mealCals || day.calories || 0} kcal • ${waterMet ? 'Hydration goal met!' : `${day.water}/${state.goals.waterGlasses} glasses water.`}</p>
+              </div>
+              <div class="bg-white/90 rounded-2xl p-3.5 border border-indigo-100">
+                <p class="font-semibold text-emerald-700 mb-1">✅ Do Tomorrow</p>
+                <p class="text-brand-slate leading-relaxed">${doTomorrow}</p>
+              </div>
+              <div class="bg-white/90 rounded-2xl p-3.5 border border-indigo-100">
+                <p class="font-semibold text-brand-coral mb-1">⚠️ Avoid Tomorrow</p>
+                <p class="text-brand-slate leading-relaxed">${avoidTomorrow}</p>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+    }
+
+    /* ==================== 1. OVERVIEW TAB ==================== */
+    function renderOverview(container) {
+      const day = getDayData(state.selectedDate);
+      const goals = state.goals;
+      const totalWorkoutMins = day.workouts.reduce((sum, w) => sum + (Number(w.duration) || 0), 0);
+      const totalCals = day.meals.reduce((sum, m) => sum + (Number(m.calories) || 0), 0) || day.calories || 0;
+<!-- ... existing code ... -->
+      container.innerHTML = `
+        ${statusBanner}
+        ${buildGuidanceCard(day)}
+
+        <!-- Quick Mood Selector Strip -->
+        <div class="bg-white rounded-3xl p-4 sm:p-5 shadow-sm border border-slate-200/70 mb-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+<!-- ... existing code ... -->
+    /* ==================== 1B. WEEKLY SUMMARY TAB ==================== */
+    function getMondayISO(dateStr) {
+      const d = parseDateISO(dateStr);
+      const day = d.getDay(); // 0=Sun, 1=Mon
+      const diff = day === 0 ? -6 : 1 - day;
+      d.setDate(d.getDate() + diff);
+      return formatDateISO(d);
+    }
+
+    function computeWeeklyBuckets() {
+      const buckets = {};
+      Object.keys(state.data).forEach(dateStr => {
+        const mon = getMondayISO(dateStr);
+        if (!buckets[mon]) {
+          const sunDate = parseDateISO(mon);
+          sunDate.setDate(sunDate.getDate() + 6);
+          buckets[mon] = { start: mon, end: formatDateISO(sunDate), days: [] };
+        }
+        buckets[mon].days.push(getDayData(dateStr));
+      });
+
+      return Object.values(buckets)
+        .sort((a, b) => b.start.localeCompare(a.start))
+        .map(b => {
+          const avg = (arr) => {
+            const valid = arr.filter(v => v !== null && v !== undefined && !isNaN(v) && v !== 0);
+            return valid.length ? (valid.reduce((s, v) => s + v, 0) / valid.length) : 0;
+          };
+          const avgTemp = () => {
+            const valid = b.days.map(d => d.skinTemp).filter(v => v !== undefined && !isNaN(v));
+            return valid.length ? (valid.reduce((s, v) => s + v, 0) / valid.length) : 0;
+          };
+          return {
+            start: b.start,
+            end: b.end,
+            label: `${formatShortDate(b.start)} – ${formatShortDate(b.end)}`,
+            daysCount: b.days.length,
+            totalSteps: b.days.reduce((s, d) => s + (Number(d.steps) || 0), 0),
+            avgSleep: avg(b.days.map(d => d.sleepHours)),
+            avgReadiness: avg(b.days.map(d => computeReadinessScore(d))),
+            avgBpm: avg(b.days.map(d => d.bpm)),
+            avgSpo2: avg(b.days.map(d => d.spo2)),
+            avgSkinTemp: avgTemp(),
+            workoutsCount: b.days.reduce((s, d) => s + d.workouts.length, 0),
+            sickDays: b.days.filter(d => d.sick?.isSick).length,
+            medsCount: b.days.reduce((s, d) => s + d.meds.length, 0)
+          };
+        });
+    }
+
+    function renderWeeklySummary(container) {
+      const weeks = computeWeeklyBuckets();
+
+      container.innerHTML = `
+        <div class="bg-white rounded-3xl p-5 sm:p-6 shadow-sm border border-slate-200/70 mb-6">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
+            <div>
+              <h3 class="font-bold text-brand-slate">Week-over-Week Trend</h3>
+              <p class="text-xs text-brand-muted">Total steps & average sleep grouped by Monday–Sunday</p>
+            </div>
+          </div>
+          <div class="h-60 relative">
+            <canvas id="weeklyTrendChart"></canvas>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+          ${weeks.length ? weeks.map(w => `
+            <div class="bg-white rounded-3xl p-5 shadow-sm border border-slate-200/70">
+              <div class="flex items-center justify-between mb-4 pb-3 border-b border-slate-100">
+                <div>
+                  <h4 class="font-bold text-brand-slate">${w.label}</h4>
+                  <p class="text-xs text-brand-muted">${w.daysCount} day${w.daysCount === 1 ? '' : 's'} logged</p>
+                </div>
+                <span class="px-3 py-1 rounded-xl bg-brand-sageLight text-brand-sageDark text-xs font-semibold">
+                  Readiness: ${w.avgReadiness ? Math.round(w.avgReadiness) : '—'}
+                </span>
+              </div>
+              <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center text-xs">
+                <div class="bg-brand-bg rounded-2xl p-2.5"><div class="text-brand-muted">Total Steps</div><div class="font-bold text-sm text-brand-slate mt-0.5">${w.totalSteps.toLocaleString()}</div></div>
+                <div class="bg-brand-bg rounded-2xl p-2.5"><div class="text-brand-muted">Avg Sleep</div><div class="font-bold text-sm text-brand-slate mt-0.5">${w.avgSleep ? w.avgSleep.toFixed(1) + 'h' : '—'}</div></div>
+                <div class="bg-brand-bg rounded-2xl p-2.5"><div class="text-brand-muted">Avg BPM</div><div class="font-bold text-sm text-brand-slate mt-0.5">${w.avgBpm ? Math.round(w.avgBpm) : '—'}</div></div>
+                <div class="bg-brand-bg rounded-2xl p-2.5"><div class="text-brand-muted">Avg SpO2</div><div class="font-bold text-sm text-brand-slate mt-0.5">${w.avgSpo2 ? w.avgSpo2.toFixed(1) + '%' : '—'}</div></div>
+                <div class="bg-brand-bg rounded-2xl p-2.5"><div class="text-brand-muted">Skin Temp</div><div class="font-bold text-sm text-brand-slate mt-0.5">${w.avgSkinTemp > 0 ? '+' : ''}${w.avgSkinTemp.toFixed(1)}°C</div></div>
+                <div class="bg-brand-bg rounded-2xl p-2.5"><div class="text-brand-muted">Workouts</div><div class="font-bold text-sm text-brand-slate mt-0.5">${w.workoutsCount}</div></div>
+                <div class="bg-brand-coralLight/70 rounded-2xl p-2.5"><div class="text-brand-coral">Sick Days</div><div class="font-bold text-sm text-brand-coral mt-0.5">${w.sickDays}</div></div>
+                <div class="bg-brand-coralLight/70 rounded-2xl p-2.5"><div class="text-brand-coral">Meds Taken</div><div class="font-bold text-sm text-brand-coral mt-0.5">${w.medsCount}</div></div>
+              </div>
+            </div>
+          `).join('') : '<p class="text-sm text-brand-muted">No weekly data yet. Log a day or import a CSV to get started!</p>'}
+        </div>
+      `;
+
+      const ctx = document.getElementById('weeklyTrendChart');
+      if (ctx && weeks.length) {
+        const chronological = [...weeks].reverse();
+        chartInstances.weekly = new Chart(ctx, {
+          type: 'bar',
+          data: {
+            labels: chronological.map(w => w.label),
+            datasets: [
+              {
+                label: 'Total Steps',
+                data: chronological.map(w => w.totalSteps),
+                backgroundColor: 'rgba(61, 139, 125, 0.3)',
+                borderColor: '#3D8B7D',
+                borderWidth: 1.5,
+                borderRadius: 8,
+                yAxisID: 'y'
+              },
+              {
+                label: 'Avg Sleep (hrs)',
+                data: chronological.map(w => Number(w.avgSleep.toFixed(1))),
+                type: 'line',
+                borderColor: '#6366F1',
+                backgroundColor: '#6366F1',
+                tension: 0.35,
+                pointRadius: 5,
+                yAxisID: 'y1'
+              }
+            ]
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: { legend: { position: 'bottom', labels: { boxWidth: 12, font: { size: 11 } } } },
+            scales: {
+              y: { type: 'linear', position: 'left', beginAtZero: true },
+              y1: { type: 'linear', position: 'right', beginAtZero: true, suggestedMax: 10, grid: { drawOnChartArea: false } }
+            }
+          }
+        });
+      }
+    }
+
+    /* ==================== 2. HEALTH CALENDAR TAB ==================== */
+<!-- ... existing code ... -->
+          <!-- Fitbit / Google Health CSV Sync & JSON Backup -->
+          <div class="space-y-6">
+            <div class="bg-white rounded-3xl p-6 shadow-sm border border-slate-200/70">
+              <div class="flex items-center gap-2.5 mb-2">
+                <div class="w-9 h-9 rounded-xl bg-brand-sageLight text-brand-sage flex items-center justify-center"><i data-lucide="upload-cloud" class="w-5 h-5"></i></div>
+                <h3 class="font-bold text-brand-slate">Safe Merge-by-Date CSV Sync</h3>
+              </div>
+              <p class="text-xs text-brand-muted leading-relaxed mb-4">
+                Upload morning sleep/readiness CSVs or night activity CSVs anytime! Existing dates are <strong>safely merged</strong>—only non-empty columns in your file are updated. Your manual <strong>mood, meals, workouts, sick days, and meds are never erased</strong>.
+                <br><span class="text-brand-slate font-medium">Supported columns:</span> <code class="bg-brand-bg px-1 rounded">date, steps, sleep / sleep_hours, readiness, bpm / resting_hr, spo2, skin_temp, stress, calories, active_minutes</code>
+              </p>
+              <div class="flex flex-wrap gap-2.5">
+                <label class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-brand-sage text-white font-semibold text-xs cursor-pointer hover:bg-brand-sageDark transition shadow-sm">
+                  <i data-lucide="file-spreadsheet" class="w-4 h-4"></i> Upload & Merge CSV
+                  <input type="file" accept=".csv" class="hidden" onchange="handleCSVImport(event)" />
+                </label>
+                <button onclick="downloadSampleCSV()" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-brand-sageLight text-brand-sageDark font-semibold text-xs hover:bg-brand-sage hover:text-white transition">
+                  <i data-lucide="download" class="w-4 h-4"></i> Download Sample CSV
+                </button>
+              </div>
+
+              <!-- Import History Log -->
+              <div class="mt-5 pt-4 border-t border-slate-100">
+                <h4 class="text-xs font-semibold uppercase tracking-wider text-brand-muted mb-2">Recent CSV Merge History</h4>
+                <div class="space-y-2 max-h-40 overflow-y-auto">
+                  ${state.importLogs.length ? state.importLogs.map(log => `
+                    <div class="p-2.5 rounded-xl bg-brand-bg text-xs">
+                      <div class="flex justify-between font-semibold text-brand-slate">
+                        <span>${log.fileName}</span>
+                        <span class="text-brand-muted font-normal">${log.timestamp}</span>
+                      </div>
+                      <p class="text-brand-muted mt-0.5">${log.summary}</p>
+                    </div>
+                  `).join('') : '<p class="text-xs text-brand-muted italic">No CSV files imported yet.</p>'}
+                </div>
+              </div>
+            </div>
+<!-- ... existing code ... -->
+    function downloadSampleCSV() {
+      const today = formatDateISO(new Date());
+      const csv = [
+        'date,steps,sleep_hours,readiness,resting_hr,spo2,skin_temp,stress,calories,active_minutes',
+        `${today},9250,7.9,86,62,99,0.0,3,1850,48`
+      ].join('\n');
+      const blob = new Blob([csv], { type: 'text/csv' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `wellspace-sample-${today}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast('Sample CSV template downloaded!');
+    }
+
+    function handleCSVImport(e) {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = function(evt) {
+        try {
+          const lines = evt.target.result.split(/\r?\n/).filter(l => l.trim());
+          if (lines.length < 2) throw new Error('CSV appears empty');
+          const headers = lines[0].split(',').map(h => h.trim().toLowerCase().replace(/\s+/g, '_'));
+          const dateIdx = headers.indexOf('date');
+          if (dateIdx === -1) throw new Error('Missing "date" column');
+
+          // Flexible column alias mapping
+          const fieldMap = [
+            { key: 'steps', label: 'steps', aliases: ['steps', 'step_count'] },
+            { key: 'sleepHours', label: 'sleep', aliases: ['sleep', 'sleep_hours', 'sleephours'] },
+            { key: 'readiness', label: 'readiness', aliases: ['readiness', 'readiness_score'] },
+            { key: 'bpm', label: 'BPM', aliases: ['bpm', 'resting_hr', 'rhr', 'heart_rate'] },
+            { key: 'spo2', label: 'SpO2', aliases: ['spo2', 'blood_oxygen'] },
+            { key: 'skinTemp', label: 'skin temp', aliases: ['skin_temp', 'skintemp', 'temp_var'] },
+            { key: 'stress', label: 'stress', aliases: ['stress', 'stress_score'] },
+            { key: 'calories', label: 'calories', aliases: ['calories', 'kcal'] },
+            { key: 'activeMinutes', label: 'active mins', aliases: ['active_minutes', 'activeminutes'] }
+          ];
+
+          let mergedDays = 0;
+          let updatedFieldsSet = new Set();
+
+          for (let i = 1; i < lines.length; i++) {
+            const cols = lines[i].split(',').map(c => c.trim());
+            const rawDate = cols[dateIdx];
+            if (!rawDate) continue;
+            const dateStr = rawDate.slice(0, 10);
+            const day = getDayData(dateStr); // Keeps ALL existing fields & manual logs
+
+            let touched = false;
+            fieldMap.forEach(fm => {
+              const colIdx = headers.findIndex(h => fm.aliases.includes(h));
+              if (colIdx !== -1 && cols[colIdx] !== undefined && cols[colIdx] !== '') {
+                const num = Number(cols[colIdx]);
+                if (!isNaN(num)) {
+                  day[fm.key] = num;
+                  updatedFieldsSet.add(fm.label);
+                  touched = true;
+                }
+              }
+            });
+
+            if (touched) {
+              state.data[dateStr] = day;
+              mergedDays++;
+            }
+          }
+
+          const fieldsList = Array.from(updatedFieldsSet).join(', ') || 'none';
+          const summary = `Merged ${mergedDays} day(s): updated ${fieldsList}. Kept existing mood, meals, workouts, sick days & meds.`;
+          state.importLogs.unshift({
+            fileName: file.name,
+            timestamp: new Date().toLocaleString(),
+            summary
+          });
+          persistData();
+          renderActiveTab();
+          showToast(summary);
+        } catch (err) {
+          showToast('Could not parse CSV. Ensure a "date" column (YYYY-MM-DD) exists.', 'coral');
+        }
+        e.target.value = '';
+      };
+      reader.readAsText(file);
+    }
+<!-- ... existing code ... -->
